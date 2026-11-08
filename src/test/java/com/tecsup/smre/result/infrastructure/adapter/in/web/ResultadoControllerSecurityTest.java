@@ -39,6 +39,9 @@ class ResultadoControllerSecurityTest {
     private ExportarResultadoUseCase exportarResultadoUseCase;
 
     @MockBean
+    private com.tecsup.smre.result.domain.port.in.ExportarHistorialAlumnoUseCase exportarHistorialAlumnoUseCase;
+
+    @MockBean
     private JwtTokenProvider jwtTokenProvider;
 
     @MockBean

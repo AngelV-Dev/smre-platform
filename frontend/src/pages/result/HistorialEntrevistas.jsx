@@ -11,14 +11,32 @@ export default function HistorialEntrevistas() {
   const [alumno, setAlumno] = useState(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState(null);
+  const [exportando, setExportando] = useState(false);
 
   useEffect(() => {
+    // Cargar información del alumno
+    api
+      .get(`/api/v1/students/${alumnoId}`)
+      .then((res) => {
+        setAlumno(res.data.data ?? res.data);
+      })
+      .catch(() => {
+        // Si no responde ese endpoint, continuará con lo recibido del historial
+      });
+
     api
       .get(`/api/entrevistas/historial/${alumnoId}`)
       .then((res) => {
         const data = res.data.data ?? res.data;
         if (Array.isArray(data)) {
           setHistorial(data);
+          if (data.length > 0 && !alumno) {
+            setAlumno({
+              id: data[0].alumnoId,
+              nombre: data[0].alumnoNombre,
+              apellido: data[0].alumnoApellido,
+            });
+          }
         } else {
           setAlumno(data.alumno ?? null);
           setHistorial(data.entrevistas ?? []);
@@ -27,6 +45,26 @@ export default function HistorialEntrevistas() {
       .catch(() => setError("No se pudo cargar el historial."))
       .finally(() => setCargando(false));
   }, [alumnoId]);
+
+  const handleExportarExcel = async () => {
+    setExportando(true);
+    try {
+      const response = await api.get(`/api/entrevistas/alumno/${alumnoId}/exportar-excel`, {
+        responseType: "blob",
+      });
+      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", `historial_entrevistas_alumno_${alumnoId}.xlsx`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch {
+      alert("Error al descargar el archivo Excel.");
+    } finally {
+      setExportando(false);
+    }
+  };
 
   const headers = ["Fecha", "Puntaje", "Nivel de Riesgo", "Tutor", "Acciones"];
 
@@ -87,16 +125,36 @@ export default function HistorialEntrevistas() {
           </h2>
           {alumno && (
             <p style={{ color: "var(--color-text-light)", fontSize: "13px", margin: 0 }}>
-              {alumno.nombre} {alumno.apellido} — {alumno.codigo}
+              {alumno.nombre} {alumno.apellido} {alumno.codigo ? `— ${alumno.codigo}` : ""} {alumno.carrera ? `(${alumno.carrera})` : ""}
             </p>
           )}
         </div>
-        <button
-          onClick={() => navigate(-1)}
-          style={{ backgroundColor: "var(--color-secondary)", color: "white", padding: "8px 16px", borderRadius: "6px", fontSize: "12px", fontWeight: "600" }}
-        >
-          ← Volver
-        </button>
+        <div style={{ display: "flex", gap: "10px" }}>
+          <button
+            onClick={handleExportarExcel}
+            disabled={exportando}
+            style={{
+              backgroundColor: "#2e7d32",
+              color: "white",
+              padding: "8px 16px",
+              borderRadius: "6px",
+              fontSize: "12px",
+              fontWeight: "600",
+              cursor: exportando ? "not-allowed" : "pointer",
+              display: "flex",
+              alignItems: "center",
+              gap: "6px"
+            }}
+          >
+            📊 {exportando ? "Descargando..." : "Descargar Excel General"}
+          </button>
+          <button
+            onClick={() => navigate(-1)}
+            style={{ backgroundColor: "var(--color-secondary)", color: "white", padding: "8px 16px", borderRadius: "6px", fontSize: "12px", fontWeight: "600" }}
+          >
+            ← Volver
+          </button>
+        </div>
       </div>
 
       {historial.length === 0 ? (

@@ -1,12 +1,17 @@
 import { useState, useRef } from "react";
 import api from "../../api/axiosInstance";
+import ModalCorregirAlumno from "../../components/shared/ModalCorregirAlumno";
 
 export default function CargaCSV() {
   const [archivo, setArchivo] = useState(null);
   const [subiendo, setSubiendo] = useState(false);
+  const [analizando, setAnalizando] = useState(false);
   const [progreso, setProgreso] = useState(0);
+  const [preview, setPreview] = useState(null);
+  const [permitirNuevos, setPermitirNuevos] = useState(true);
   const [resultado, setResultado] = useState(null);
   const [error, setError] = useState(null);
+  const [mostrarModalCorregir, setMostrarModalCorregir] = useState(false);
   const inputRef = useRef(null);
 
   const handleArchivoChange = (e) => {
@@ -17,6 +22,7 @@ export default function CargaCSV() {
       return;
     }
     setError(null);
+    setPreview(null);
     setResultado(null);
     setArchivo(file ?? null);
   };
@@ -29,11 +35,31 @@ export default function CargaCSV() {
       return;
     }
     setError(null);
+    setPreview(null);
     setResultado(null);
     setArchivo(file ?? null);
   };
 
-  const handleSubir = async () => {
+  const handleAnalizarPreview = async () => {
+    if (!archivo) return;
+    setAnalizando(true);
+    setPreview(null);
+    setError(null);
+    const formData = new FormData();
+    formData.append("file", archivo);
+    try {
+      const res = await api.post("/api/admin/csv/preview", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      setPreview(res.data.data ?? res.data);
+    } catch (err) {
+      setError(err.response?.data?.message ?? "Error al analizar el archivo CSV.");
+    } finally {
+      setAnalizando(false);
+    }
+  };
+
+  const handleConfirmarCarga = async () => {
     if (!archivo) return;
     setSubiendo(true);
     setProgreso(0);
@@ -42,13 +68,14 @@ export default function CargaCSV() {
     const formData = new FormData();
     formData.append("file", archivo);
     try {
-      const res = await api.post("/api/admin/csv", formData, {
+      const res = await api.post(`/api/admin/csv?permitirNuevos=${permitirNuevos}`, formData, {
         headers: { "Content-Type": "multipart/form-data" },
         onUploadProgress: (e) => {
           if (e.total) setProgreso(Math.round((e.loaded / e.total) * 100));
         },
       });
       setResultado(res.data.data ?? res.data);
+      setPreview(null);
       setProgreso(100);
     } catch (err) {
       setError(err.response?.data?.message ?? "Error al procesar el archivo.");
@@ -75,6 +102,7 @@ export default function CargaCSV() {
 
   const resetear = () => {
     setArchivo(null);
+    setPreview(null);
     setResultado(null);
     setError(null);
     setProgreso(0);
@@ -106,21 +134,40 @@ export default function CargaCSV() {
         {/* Fila superior */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px", flexWrap: "wrap", gap: "10px" }}>
           <p style={{ color: "var(--color-text-light)", fontSize: "13px", margin: 0 }}>
-            Sube un archivo CSV para registrar múltiples alumnos.
+            Sube un archivo CSV para registrar o corregir alumnos masivamente.
           </p>
-          <button
-            onClick={handleDescargarPlantilla}
-            style={{
-              backgroundColor: "var(--color-accent)",
-              color: "var(--color-white)",
-              padding: "8px 16px",
-              borderRadius: "6px",
-              fontSize: "12px",
-              fontWeight: "600"
-            }}
-          >
-            ⬇ Descargar plantilla
-          </button>
+          <div style={{ display: "flex", gap: "8px" }}>
+            <button
+              onClick={() => setMostrarModalCorregir(true)}
+              style={{
+                backgroundColor: "var(--color-secondary)",
+                color: "var(--color-white)",
+                padding: "8px 14px",
+                borderRadius: "6px",
+                fontSize: "12px",
+                fontWeight: "600",
+                cursor: "pointer",
+                border: "none"
+              }}
+            >
+              ✏️ Corregir alumno individual
+            </button>
+            <button
+              onClick={handleDescargarPlantilla}
+              style={{
+                backgroundColor: "var(--color-accent)",
+                color: "var(--color-white)",
+                padding: "8px 14px",
+                borderRadius: "6px",
+                fontSize: "12px",
+                fontWeight: "600",
+                cursor: "pointer",
+                border: "none"
+              }}
+            >
+              ⬇ Descargar plantilla
+            </button>
+          </div>
         </div>
 
         {/* Zona de arrastre */}
@@ -205,23 +252,133 @@ export default function CargaCSV() {
           </div>
         )}
 
-        {/* Botones */}
-        {!resultado && (
+        {/* Resumen previo antes de confirmar (Punto 6) */}
+        {preview && !resultado && (
+          <div style={{
+            backgroundColor: "#f8fafc",
+            border: "1px solid var(--color-border)",
+            borderRadius: "8px",
+            padding: "16px 20px",
+            marginBottom: "20px"
+          }}>
+            <h4 style={{ fontSize: "14px", fontWeight: "700", color: "var(--color-text)", margin: "0 0 8px" }}>
+              📋 Resumen previo de la carga
+            </h4>
+            <p style={{ fontSize: "12px", color: "var(--color-text-light)", margin: "0 0 16px" }}>
+              Revisa los cambios proyectados antes de aplicar la carga masiva. Ningún dato ha sido guardado todavía.
+            </p>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "10px", marginBottom: "16px" }}>
+              <div style={{ backgroundColor: "#f0fff4", border: "1px solid #c6f6d5", borderRadius: "6px", padding: "10px", textAlign: "center" }}>
+                <p style={{ fontSize: "18px", fontWeight: "700", color: "#15803d", margin: 0 }}>{preview.nuevos}</p>
+                <p style={{ fontSize: "11px", color: "#166534", margin: 0 }}>Nuevos</p>
+              </div>
+              <div style={{ backgroundColor: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: "6px", padding: "10px", textAlign: "center" }}>
+                <p style={{ fontSize: "18px", fontWeight: "700", color: "#1d4ed8", margin: 0 }}>{preview.actualizados}</p>
+                <p style={{ fontSize: "11px", color: "#1e40af", margin: 0 }}>Actualizados</p>
+              </div>
+              <div style={{ backgroundColor: "#fef3c7", border: "1px solid #fde68a", borderRadius: "6px", padding: "10px", textAlign: "center" }}>
+                <p style={{ fontSize: "18px", fontWeight: "700", color: "#b45309", margin: 0 }}>{preview.suspendidos}</p>
+                <p style={{ fontSize: "11px", color: "#92400e", margin: 0 }}>A suspender</p>
+              </div>
+              <div style={{ backgroundColor: "#fff5f5", border: "1px solid #fed7d7", borderRadius: "6px", padding: "10px", textAlign: "center" }}>
+                <p style={{ fontSize: "18px", fontWeight: "700", color: "#b91c1c", margin: 0 }}>{preview.errores}</p>
+                <p style={{ fontSize: "11px", color: "#991b1b", margin: 0 }}>Con errores</p>
+              </div>
+            </div>
+
+            {/* Detalle de errores si hubiese */}
+            {preview.errores > 0 && preview.detalleErrores?.length > 0 && (
+              <div style={{ marginBottom: "16px" }}>
+                <p style={{ fontSize: "12px", fontWeight: "600", color: "var(--color-danger)", marginBottom: "6px" }}>
+                  ⚠️ Filas con errores (se omitirán al confirmar):
+                </p>
+                <div style={{ maxHeight: "120px", overflowY: "auto", border: "1px solid #fed7d7", borderRadius: "4px", backgroundColor: "#fff5f5", padding: "8px" }}>
+                  {preview.detalleErrores.map((err, i) => (
+                    <div key={i} style={{ fontSize: "11px", color: "#991b1b", marginBottom: "4px" }}>
+                      <strong>Fila {err.fila}:</strong> {err.motivo} — <code>{err.datos}</code>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Alumnos no coincidentes / nuevos para decisión del admin (Punto 7) */}
+            {preview.noCoincidentes && preview.noCoincidentes.length > 0 && (
+              <div style={{ marginBottom: "16px", backgroundColor: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: "6px", padding: "12px" }}>
+                <p style={{ fontSize: "12px", fontWeight: "700", color: "#1d4ed8", margin: "0 0 6px 0" }}>
+                  ℹ️ Alumnos que no coinciden con ningún registro existente en el sistema ({preview.noCoincidentes.length}):
+                </p>
+                <div style={{ maxHeight: "100px", overflowY: "auto", fontSize: "11px", color: "#1e40af", marginBottom: "8px" }}>
+                  {preview.noCoincidentes.map((nc, idx) => (
+                    <div key={idx} style={{ marginBottom: "2px" }}>
+                      • <strong>{nc.codigo}</strong>: {nc.nombre} {nc.apellido} ({nc.carrera} · {nc.semestre})
+                    </div>
+                  ))}
+                </div>
+                <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", color: "#1e3a8a", cursor: "pointer", fontWeight: "600" }}>
+                  <input
+                    type="checkbox"
+                    checked={permitirNuevos}
+                    onChange={(e) => setPermitirNuevos(e.target.checked)}
+                  />
+                  Registrar como alumnos nuevos a los no coincidentes (desmarcar para solo corregir alumnos existentes)
+                </label>
+              </div>
+            )}
+
+            <div style={{ display: "flex", gap: "10px" }}>
+              <button
+                onClick={handleConfirmarCarga}
+                disabled={subiendo}
+                style={{
+                  backgroundColor: "#2e7d32",
+                  color: "white",
+                  padding: "9px 20px",
+                  borderRadius: "6px",
+                  fontSize: "13px",
+                  fontWeight: "600",
+                  cursor: subiendo ? "not-allowed" : "pointer"
+                }}
+              >
+                {subiendo ? "Guardando..." : "Confirmar y aplicar carga"}
+              </button>
+              <button
+                onClick={resetear}
+                disabled={subiendo}
+                style={{
+                  backgroundColor: "#edf2f7",
+                  border: "1px solid var(--color-border)",
+                  color: "#4a5568",
+                  padding: "9px 18px",
+                  borderRadius: "6px",
+                  fontSize: "13px",
+                  cursor: "pointer"
+                }}
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Botones iniciales cuando no hay preview ni resultado */}
+        {!resultado && !preview && (
           <div style={{ display: "flex", gap: "12px" }}>
             <button
-              onClick={handleSubir}
-              disabled={!archivo || subiendo}
+              onClick={handleAnalizarPreview}
+              disabled={!archivo || analizando}
               style={{
-                backgroundColor: archivo && !subiendo ? "var(--color-secondary)" : "var(--color-border)",
+                backgroundColor: archivo && !analizando ? "var(--color-secondary)" : "var(--color-border)",
                 color: "var(--color-white)",
                 padding: "10px 24px",
                 borderRadius: "8px",
                 fontSize: "13px",
                 fontWeight: "600",
-                cursor: archivo && !subiendo ? "pointer" : "not-allowed"
+                cursor: archivo && !analizando ? "pointer" : "not-allowed"
               }}
             >
-              {subiendo ? "Procesando..." : "Subir y procesar"}
+              {analizando ? "Analizando archivo..." : "Previsualizar resumen"}
             </button>
             {archivo && (
               <button
@@ -262,7 +419,8 @@ export default function CargaCSV() {
                     Carga exitosa
                   </p>
                   <p style={{ color: "#166534", fontSize: "13px", margin: 0 }}>
-                    Todos los {resultado.guardados} alumno(s) fueron registrados correctamente.
+                    Todos los {resultado.guardados} alumno(s) fueron registrados/actualizados correctamente.
+                    {resultado.suspendidos > 0 && ` (${resultado.suspendidos} alumno(s) no presentes pasaron a suspensión temporal).`}
                   </p>
                 </div>
               </div>
@@ -283,7 +441,8 @@ export default function CargaCSV() {
                     Carga parcial
                   </p>
                   <p style={{ color: "#78350f", fontSize: "13px", margin: 0 }}>
-                    Se guardaron {resultado.guardados} alumno(s), pero {resultado.errores} fila(s) tuvieron errores.
+                    Se procesaron {resultado.guardados} alumno(s), pero {resultado.errores} fila(s) tuvieron errores.
+                    {resultado.suspendidos > 0 && ` (${resultado.suspendidos} pasaron a suspensión temporal).`}
                   </p>
                 </div>
               </div>
@@ -311,10 +470,16 @@ export default function CargaCSV() {
             )}
 
             {/* Tarjetas de resumen */}
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "12px", marginBottom: "20px" }}>
+            <div style={{
+              display: "grid",
+              gridTemplateColumns: resultado.suspendidos !== undefined ? "repeat(auto-fit, minmax(130px, 1fr))" : "1fr 1fr 1fr",
+              gap: "12px",
+              marginBottom: "20px"
+            }}>
               {[
                 { label: "Total", value: resultado.totalProcesados ?? 0, color: "var(--color-text)" },
                 { label: "Guardados", value: resultado.guardados ?? 0, color: "var(--color-success, #15803d)" },
+                ...(resultado.suspendidos !== undefined ? [{ label: "Suspendidos", value: resultado.suspendidos ?? 0, color: "#d97706" }] : []),
                 { label: "Errores", value: resultado.errores ?? 0, color: "var(--color-danger)" },
               ].map(({ label, value, color }) => (
                 <div key={label} style={{ backgroundColor: "var(--color-bg)", borderRadius: "8px", padding: "16px", textAlign: "center" }}>
@@ -367,6 +532,13 @@ export default function CargaCSV() {
               Cargar otro archivo
             </button>
           </div>
+        )}
+
+        {mostrarModalCorregir && (
+          <ModalCorregirAlumno
+            isOpen={mostrarModalCorregir}
+            onClose={() => setMostrarModalCorregir(false)}
+          />
         )}
       </div>
     </div>

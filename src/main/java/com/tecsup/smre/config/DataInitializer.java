@@ -5,6 +5,7 @@ import com.tecsup.smre.auth.domain.model.Role;
 import com.tecsup.smre.auth.domain.model.Usuario;
 import com.tecsup.smre.auth.domain.port.out.EmailMatriculadoRepositoryPort;
 import com.tecsup.smre.auth.domain.port.out.UsuarioRepositoryPort;
+import com.tecsup.smre.career.domain.service.CarreraService;
 import com.tecsup.smre.student.domain.model.Alumno;
 import com.tecsup.smre.student.domain.port.out.StudentRepositoryPort;
 import com.tecsup.smre.user.domain.model.Tutor;
@@ -14,6 +15,7 @@ import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Component
 public class DataInitializer implements CommandLineRunner {
@@ -23,17 +25,20 @@ public class DataInitializer implements CommandLineRunner {
     private final StudentRepositoryPort studentRepositoryPort;
     private final PasswordEncoderPort passwordEncoderPort;
     private final EmailMatriculadoRepositoryPort emailMatriculadoRepositoryPort;
+    private final CarreraService carreraService;
 
     public DataInitializer(UsuarioRepositoryPort usuarioRepositoryPort,
                            TutorRepositoryPort tutorRepositoryPort,
                            StudentRepositoryPort studentRepositoryPort,
                            PasswordEncoderPort passwordEncoderPort,
-                           EmailMatriculadoRepositoryPort emailMatriculadoRepositoryPort) {
+                           EmailMatriculadoRepositoryPort emailMatriculadoRepositoryPort,
+                           CarreraService carreraService) {
         this.usuarioRepositoryPort = usuarioRepositoryPort;
         this.tutorRepositoryPort = tutorRepositoryPort;
         this.studentRepositoryPort = studentRepositoryPort;
         this.passwordEncoderPort = passwordEncoderPort;
         this.emailMatriculadoRepositoryPort = emailMatriculadoRepositoryPort;
+        this.carreraService = carreraService;
     }
 
     @Override
@@ -45,6 +50,9 @@ public class DataInitializer implements CommandLineRunner {
         matricularEmailSiNoExiste("admin@tecsup.edu.pe");
         matricularEmailSiNoExiste("tutor@tecsup.edu.pe");
         matricularEmailSiNoExiste("ksalas@tecsup.edu.pe");
+
+        // 0.1 Inicializar Carreras por defecto con su duración en ciclos (4 o 6 ciclos)
+        inicializarCarreras();
 
         // 1. Crear Administrador por defecto si no existe
         if (usuarioRepositoryPort.findByEmail("admin@tecsup.edu.pe").isEmpty()) {
@@ -135,6 +143,35 @@ public class DataInitializer implements CommandLineRunner {
                     .email(email.toLowerCase())
                     .fechaRegistro(LocalDateTime.now())
                     .build());
+        }
+    }
+
+    private void inicializarCarreras() {
+        List<String> carreras6Ciclos = List.of(
+                "Diseño y Desarrollo de Software",
+                "Administración de Redes y Comunicaciones",
+                "Electricidad Industrial con mención en Sistemas Eléctricos de Potencia",
+                "Electrónica y Automatización Industrial",
+                "Gestión y Mantenimiento de Maquinaria Pesada",
+                "Mantenimiento y Gestión de Plantas Industriales",
+                "Mecatrónica y Gestión Automotriz",
+                "Operación de Plantas de Procesamiento de Minerales",
+                "Operaciones Mineras",
+                "Mecatrónica Industrial",
+                "Topografía y Geomática",
+                "Redes y Comunicaciones"
+        );
+
+        List<String> carreras4Ciclos = List.of(
+                "Marketing Digital Analítico",
+                "Gestión de Seguridad y Salud en el Trabajo"
+        );
+
+        for (String c : carreras6Ciclos) {
+            carreraService.asegurarCarrera(c, 6);
+        }
+        for (String c : carreras4Ciclos) {
+            carreraService.asegurarCarrera(c, 4);
         }
     }
 }

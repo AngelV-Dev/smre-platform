@@ -82,7 +82,9 @@ public class EstadisticasService implements GetEstadisticasUseCase, GetEstadisti
     }
 
     public List<AlumnoRiesgoEstadistica> obtenerAlumnosRiesgo() {
-        List<Alumno> alumnos = studentRepositoryPort.findAll();
+        List<Alumno> alumnos = studentRepositoryPort.findAll().stream()
+                .filter(al -> al.getEstado() == null || al.getEstado() == com.tecsup.smre.student.domain.model.EstadoAlumno.ACTIVO)
+                .toList();
         return alumnos.stream().map(alumno -> {
             List<EntrevistaEntity> entrevistas = entrevistaJpaRepository.findByAlumnoId(alumno.getId().toString());
             String nivelRiesgo = "BAJO"; // Default if no interview

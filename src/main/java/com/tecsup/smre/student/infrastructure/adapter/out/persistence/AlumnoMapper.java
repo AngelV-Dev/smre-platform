@@ -17,6 +17,7 @@ public class AlumnoMapper {
                 .grupo(entity.getGrupo())
                 .edad(entity.getEdad())
                 .tutorId(entity.getTutorId())
+                .estado(entity.getEstado() != null ? entity.getEstado() : com.tecsup.smre.student.domain.model.EstadoAlumno.ACTIVO)
                 .build();
     }
 
@@ -33,6 +34,7 @@ public class AlumnoMapper {
                 .grupo(domain.getGrupo())
                 .edad(domain.getEdad())
                 .tutorId(domain.getTutorId())
+                .estado(domain.getEstado() != null ? domain.getEstado() : com.tecsup.smre.student.domain.model.EstadoAlumno.ACTIVO)
                 .build();
     }
 }

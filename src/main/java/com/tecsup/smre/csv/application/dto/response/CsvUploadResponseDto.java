@@ -14,6 +14,9 @@ import java.util.List;
 public class CsvUploadResponseDto {
     private int totalProcesados;
     private int guardados;
+    private int suspendidos;
+    private int nuevos;
+    private int actualizados;
     private int errores;
     private List<CsvErrorDto> detalleErrores;
     private boolean exitoso; // true si guardados > 0 && errores == 0

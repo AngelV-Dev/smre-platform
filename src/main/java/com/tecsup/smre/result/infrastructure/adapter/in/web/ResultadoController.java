@@ -2,6 +2,7 @@ package com.tecsup.smre.result.infrastructure.adapter.in.web;
 
 import com.tecsup.smre.common.dto.ApiResponse;
 import com.tecsup.smre.result.application.dto.response.ResultadoResponseDto;
+import com.tecsup.smre.result.domain.port.in.ExportarHistorialAlumnoUseCase;
 import com.tecsup.smre.result.domain.port.in.ExportarResultadoUseCase;
 import com.tecsup.smre.result.domain.port.in.GetHistorialEntrevistasUseCase;
 import com.tecsup.smre.result.domain.port.in.GetResultadoEntrevistaUseCase;
@@ -22,13 +23,16 @@ public class ResultadoController {
     private final GetResultadoEntrevistaUseCase getResultadoEntrevistaUseCase;
     private final GetHistorialEntrevistasUseCase getHistorialEntrevistasUseCase;
     private final ExportarResultadoUseCase exportarResultadoUseCase;
+    private final ExportarHistorialAlumnoUseCase exportarHistorialAlumnoUseCase;
 
     public ResultadoController(GetResultadoEntrevistaUseCase getResultadoEntrevistaUseCase,
                                 GetHistorialEntrevistasUseCase getHistorialEntrevistasUseCase,
-                                ExportarResultadoUseCase exportarResultadoUseCase) {
+                                ExportarResultadoUseCase exportarResultadoUseCase,
+                                ExportarHistorialAlumnoUseCase exportarHistorialAlumnoUseCase) {
         this.getResultadoEntrevistaUseCase = getResultadoEntrevistaUseCase;
         this.getHistorialEntrevistasUseCase = getHistorialEntrevistasUseCase;
         this.exportarResultadoUseCase = exportarResultadoUseCase;
+        this.exportarHistorialAlumnoUseCase = exportarHistorialAlumnoUseCase;
     }
 
     @GetMapping("/api/entrevistas/{id}")
@@ -69,5 +73,25 @@ public class ResultadoController {
         return ResponseEntity.ok()
                 .headers(headers)
                 .body(csv);
+    }
+
+    @GetMapping("/api/entrevistas/alumno/{alumnoId}/exportar-excel")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ADMIN_TUTOR', 'TUTOR')")
+    public ResponseEntity<byte[]> exportarHistorialAlumno(
+            @PathVariable Long alumnoId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        byte[] excel = exportarHistorialAlumnoUseCase.exportarHistorialAlumno(alumnoId, principal.getUsuario());
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+        headers.setContentDisposition(
+                ContentDisposition.attachment()
+                        .filename("historial_entrevistas_alumno_" + alumnoId + ".xlsx")
+                        .build()
+        );
+
+        return ResponseEntity.ok()
+                .headers(headers)
+                .body(excel);
     }
 }

@@ -4,5 +4,9 @@ import com.tecsup.smre.csv.application.dto.response.CsvUploadResponseDto;
 import org.springframework.web.multipart.MultipartFile;
 
 public interface CargaCsvUseCase {
-    CsvUploadResponseDto cargar(MultipartFile file);
+    default CsvUploadResponseDto cargar(MultipartFile file) {
+        return cargar(file, true);
+    }
+    CsvUploadResponseDto cargar(MultipartFile file, boolean permitirNuevos);
 }
+
