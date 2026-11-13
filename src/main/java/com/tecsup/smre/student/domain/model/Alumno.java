@@ -20,5 +20,7 @@ public class Alumno {
     private String grupo;     
     private Integer edad;
     private Long tutorId;
+    @Builder.Default
+    private EstadoAlumno estado = EstadoAlumno.ACTIVO;
 }
  

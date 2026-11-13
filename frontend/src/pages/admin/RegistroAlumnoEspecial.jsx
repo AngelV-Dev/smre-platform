@@ -1,16 +1,19 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import api from '../../api/axiosInstance';
 import { useAuth } from '../../context/AuthContext';
 import { useDarkMode } from '../../context/DarkModeContext';
 
 export default function RegistroAlumnoEspecial() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { auth } = useAuth();
   const { darkMode } = useDarkMode();
 
   const [tutores, setTutores] = useState([]);
   const [loadingTutores, setLoadingTutores] = useState(true);
+  const [carreras, setCarreras] = useState([]);
+  const [loadingCarreras, setLoadingCarreras] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -28,6 +31,55 @@ export default function RegistroAlumnoEspecial() {
   });
 
   const currentUser = auth?.user;
+
+  // Auto-cargar datos si viene ?codigo= en la URL
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const code = params.get('codigo');
+    if (code) {
+      const trimmed = code.trim();
+      setFormData(prev => ({ ...prev, codigo: trimmed }));
+      api.get(`/api/v1/students/codigo/${trimmed}`)
+        .then(res => {
+          const al = res.data.data;
+          if (al) {
+            setFormData(prev => ({
+              ...prev,
+              codigo: al.codigo || prev.codigo,
+              nombre: al.nombre || prev.nombre,
+              apellido: al.apellido || prev.apellido,
+              email: al.email || prev.email,
+              carrera: al.carrera || prev.carrera,
+              semestre: al.semestre || prev.semestre,
+              edad: al.edad || prev.edad
+            }));
+          }
+        })
+        .catch(() => {});
+    }
+  }, [location.search]);
+
+  const handleCodigoBlur = async () => {
+    const code = formData.codigo.trim();
+    if (!code) return;
+    try {
+      const res = await api.get(`/api/v1/students/codigo/${code}`);
+      const al = res.data.data;
+      if (al) {
+        setFormData(prev => ({
+          ...prev,
+          nombre: al.nombre || prev.nombre,
+          apellido: al.apellido || prev.apellido,
+          email: al.email || prev.email,
+          carrera: al.carrera || prev.carrera,
+          semestre: al.semestre || prev.semestre,
+          edad: al.edad || prev.edad
+        }));
+      }
+    } catch {
+      // Alumno nuevo, llenar normalmente
+    }
+  };
 
   useEffect(() => {
     const fetchTutores = async () => {
@@ -58,6 +110,21 @@ export default function RegistroAlumnoEspecial() {
 
     fetchTutores();
   }, [currentUser]);
+
+  useEffect(() => {
+    const fetchCarreras = async () => {
+      try {
+        setLoadingCarreras(true);
+        const res = await api.get('/api/v1/carreras');
+        setCarreras(res.data.data || []);
+      } catch {
+        setCarreras([]);
+      } finally {
+        setLoadingCarreras(false);
+      }
+    };
+    fetchCarreras();
+  }, []);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -245,6 +312,7 @@ export default function RegistroAlumnoEspecial() {
               placeholder="Ej. ESP001 o 2024099"
               value={formData.codigo}
               onChange={handleChange}
+              onBlur={handleCodigoBlur}
               disabled={submitting}
               style={inputStyle}
             />
@@ -300,15 +368,24 @@ export default function RegistroAlumnoEspecial() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '24px' }}>
           <div>
             <label style={labelStyle}>Carrera / Especialidad <span style={{ color: '#ef4444' }}>*</span></label>
-            <input
-              type="text"
+            <select
               name="carrera"
-              placeholder="Ej. Diseño de Software, Mecatrónica"
               value={formData.carrera}
               onChange={handleChange}
-              disabled={submitting}
+              disabled={submitting || loadingCarreras}
               style={inputStyle}
-            />
+            >
+              <option value="">-- Seleccionar Carrera --</option>
+              {carreras.map((c) => (
+                <option key={c.id || c.nombre} value={c.nombre}>
+                  {c.nombre} ({c.duracionCiclos || 6} ciclos)
+                </option>
+              ))}
+              {/* Si la carrera actual no estuviera en la lista, permitir mantenerla */}
+              {formData.carrera && !carreras.some(c => c.nombre === formData.carrera) && (
+                <option value={formData.carrera}>{formData.carrera}</option>
+              )}
+            </select>
           </div>
 
           <div>

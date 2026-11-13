@@ -23,6 +23,13 @@ public class StudentRepositoryAdapter implements StudentRepositoryPort {
     }
 
     @Override
+    public Optional<Alumno> findById(Long id) {
+        if (id == null) return Optional.empty();
+        return jpaAlumnoRepository.findById(id)
+                .map(AlumnoMapper::toDomain);
+    }
+
+    @Override
     public Optional<Alumno> findByCodigo(String codigo) {
         return jpaAlumnoRepository.findByCodigo(codigo)
                 .map(AlumnoMapper::toDomain);
@@ -63,5 +70,19 @@ public class StudentRepositoryAdapter implements StudentRepositoryPort {
     @Override
     public boolean existsByEmail(String email) {
         return jpaAlumnoRepository.existsByEmail(email);
+    }
+
+    @Override
+    public Optional<Alumno> findByEmail(String email) {
+        return jpaAlumnoRepository.findByEmail(email)
+                .map(AlumnoMapper::toDomain);
+    }
+
+    @Override
+    public List<Alumno> findByEstado(com.tecsup.smre.student.domain.model.EstadoAlumno estado) {
+        return jpaAlumnoRepository.findByEstado(estado)
+                .stream()
+                .map(AlumnoMapper::toDomain)
+                .toList();
     }
 }

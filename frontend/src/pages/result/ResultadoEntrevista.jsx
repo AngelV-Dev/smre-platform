@@ -154,6 +154,14 @@ export default function ResultadoEntrevista() {
           >
             Volver a Alumnos
           </button>
+          {resultado.alumnoId && (
+            <button
+              onClick={() => navigate(`/admin/historial/${resultado.alumnoId}`)}
+              style={{ backgroundColor: "var(--color-secondary)", color: "white", padding: "10px 20px", borderRadius: "8px", fontSize: "13px", fontWeight: "600" }}
+            >
+              Ver Historial Completo
+            </button>
+          )}
           {isAdmin ? (
             <button
               onClick={handleDescargarExcel}

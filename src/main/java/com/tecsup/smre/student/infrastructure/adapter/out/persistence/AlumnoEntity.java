@@ -44,4 +44,16 @@ public class AlumnoEntity {
 
     @Column(name = "tutor_id")
     private Long tutorId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 30)
+    @Builder.Default
+    private com.tecsup.smre.student.domain.model.EstadoAlumno estado = com.tecsup.smre.student.domain.model.EstadoAlumno.ACTIVO;
+
+    @PrePersist
+    public void prePersist() {
+        if (estado == null) {
+            estado = com.tecsup.smre.student.domain.model.EstadoAlumno.ACTIVO;
+        }
+    }
 }

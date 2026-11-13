@@ -4,6 +4,7 @@ import api from '../../api/axiosInstance'
 import { useAuth } from '../../context/AuthContext'
 import { useDarkMode } from '../../context/DarkModeContext'
 import EntrevistasAgrupadas from './components/EntrevistasAgrupadas'
+import ModalCorregirAlumno from '../../components/shared/ModalCorregirAlumno'
 
 export default function ListaEntrevistas() {
   const [alumnos, setAlumnos] = useState([])
@@ -15,7 +16,8 @@ export default function ListaEntrevistas() {
   const { darkMode } = useDarkMode()
 
   const queryParams = new URLSearchParams(location.search)
-  const initialTab = queryParams.get('tab') || 'Evaluaciones'
+  const rawTab = queryParams.get('tab') || 'Evaluaciones'
+  const initialTab = rawTab === 'Asistencias' ? 'Estadísticas' : rawTab
   const [activeTab, setActiveTab] = useState(initialTab)
 
   // Estados para Tarea B: Historial de Grupos
@@ -28,11 +30,20 @@ export default function ListaEntrevistas() {
   const [estadisticasTutor, setEstadisticasTutor] = useState(null)
   const [loadingStats, setLoadingStats] = useState(false)
 
+  // Estados para Punto 8 y 10: Modal Corregir y Filtros de Estadística
+  const [alumnoParaCorregir, setAlumnoParaCorregir] = useState(null)
+  const [mostrarModalCorregir, setMostrarModalCorregir] = useState(false)
+  const [filtroEstadisticaCarrera, setFiltroEstadisticaCarrera] = useState('')
+  const [filtroEstadisticaTutor, setFiltroEstadisticaTutor] = useState('')
+  const [carrerasDisponibles, setCarrerasDisponibles] = useState([])
+  const [tutoresDisponibles, setTutoresDisponibles] = useState([])
+  const [exportandoId, setExportandoId] = useState(null)
+
   useEffect(() => {
     const params = new URLSearchParams(location.search)
     const tab = params.get('tab')
     if (tab) {
-      setActiveTab(tab)
+      setActiveTab(tab === 'Asistencias' ? 'Estadísticas' : tab)
     }
   }, [location.search])
 
@@ -43,15 +54,19 @@ export default function ListaEntrevistas() {
   const isDual = rawRole === 'ADMIN_TUTOR';
 
   const [filtroVista, setFiltroVista] = useState(rawRole === 'ADMIN' ? 'todos' : 'mis_alumnos');
+  const [filtroEstado, setFiltroEstado] = useState('ACTIVO');
 
   useEffect(() => {
     const fetchAlumnos = async () => {
       try {
         setLoading(true)
         setError('')
-        const endpoint = (filtroVista === 'mis_alumnos' && isTutor)
-          ? '/api/v1/tutor/alumnos'
-          : '/api/v1/students'
+        let endpoint = ''
+        if (filtroVista === 'mis_alumnos' && isTutor) {
+          endpoint = '/api/v1/tutor/alumnos'
+        } else {
+          endpoint = `/api/v1/students${filtroEstado !== 'ACTIVO' ? `?estado=${filtroEstado}` : ''}`
+        }
         const res = await api.get(endpoint)
         
         let data = res.data.data || res.data
@@ -67,7 +82,7 @@ export default function ListaEntrevistas() {
       }
     }
     fetchAlumnos()
-  }, [filtroVista, isTutor])
+  }, [filtroVista, filtroEstado, isTutor])
 
   // Cargar Historial de Grupos cuando se selecciona la pestaña correspondiente (Tarea B)
   useEffect(() => {
@@ -113,14 +128,80 @@ export default function ListaEntrevistas() {
     }
   }
 
+  // Cargar catálogo de carreras y lista de tutores para filtros de estadísticas
+  useEffect(() => {
+    api.get('/api/v1/carreras')
+      .then(res => setCarrerasDisponibles(res.data.data || []))
+      .catch(() => {})
+
+    if (isAdmin) {
+      api.get('/api/v1/admin/tutores')
+        .then(res => setTutoresDisponibles(res.data.data || []))
+        .catch(() => {})
+    }
+  }, [isAdmin])
+
+  const handleDescargarExcel = async (alumnoId, codigo) => {
+    try {
+      setExportandoId(alumnoId)
+      const res = await api.get(`/api/entrevistas/alumno/${alumnoId}/exportar-excel`, {
+        responseType: 'blob'
+      })
+      const url = window.URL.createObjectURL(new Blob([res.data]))
+      const link = document.createElement('a')
+      link.href = url
+      link.setAttribute('download', `historial_carrera_alumno_${codigo || alumnoId}.xlsx`)
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+    } catch (err) {
+      console.error(err)
+      alert('Error al descargar el Excel general del alumno.')
+    } finally {
+      setExportandoId(null)
+    }
+  }
+
   const totalAlumnos = alumnos.length
   const evaluadosCount = alumnos.filter(a => a.nivelRiesgo).length
   const altoRiesgoCount = alumnos.filter(a => a.nivelRiesgo === 'ALTO').length
   const medioRiesgoCount = alumnos.filter(a => a.nivelRiesgo === 'MEDIO').length
 
   const tabsList = isTutor
-    ? ['Resumen', 'Asistencias', 'Evaluaciones', 'Detalle', 'HistorialGrupos']
-    : ['Resumen', 'Asistencias', 'Evaluaciones', 'Detalle']
+    ? ['Resumen', 'Estadísticas', 'Evaluaciones', 'Detalle', 'HistorialGrupos']
+    : ['Resumen', 'Estadísticas', 'Evaluaciones', 'Detalle']
+
+  // Carreras únicas para filtros
+  const listaCarreras = Array.from(new Set([
+    ...carrerasDisponibles.map(c => typeof c === 'string' ? c : c.nombre),
+    ...alumnos.map(a => a.carrera).filter(Boolean)
+  ])).filter(Boolean).sort()
+
+  // Alumnos filtrados para estadísticas reales (Punto 10)
+  const alumnosEstadistica = alumnos.filter(a => {
+    if (filtroEstadisticaCarrera && a.carrera !== filtroEstadisticaCarrera) {
+      return false
+    }
+    if (filtroEstadisticaTutor && filtroEstadisticaTutor !== '') {
+      const matchId = String(a.tutorId) === String(filtroEstadisticaTutor)
+      const tutorObj = tutoresDisponibles.find(t => String(t.id) === String(filtroEstadisticaTutor))
+      const tutorNombreCompleto = tutorObj ? `${tutorObj.nombre} ${tutorObj.apellido || ''}`.trim().toLowerCase() : ''
+      const alumnoTutorNom = (a.tutorNombre || '').trim().toLowerCase()
+      const matchNom = tutorNombreCompleto && alumnoTutorNom && (alumnoTutorNom.includes(tutorNombreCompleto) || tutorNombreCompleto.includes(alumnoTutorNom))
+      if (!matchId && !matchNom) return false
+    }
+    return true
+  })
+
+  const totalEst = alumnosEstadistica.length
+  const entrevistadosEst = alumnosEstadistica.filter(a => !!a.nivelRiesgo)
+  const noEntrevistadosEst = alumnosEstadistica.filter(a => !a.nivelRiesgo)
+  const pctEntrevistados = totalEst > 0 ? ((entrevistadosEst.length / totalEst) * 100).toFixed(1) : '0.0'
+  const pctNoEntrevistados = totalEst > 0 ? ((noEntrevistadosEst.length / totalEst) * 100).toFixed(1) : '0.0'
+
+  const altoEst = entrevistadosEst.filter(a => a.nivelRiesgo === 'ALTO').length
+  const medioEst = entrevistadosEst.filter(a => a.nivelRiesgo === 'MEDIO').length
+  const bajoEst = entrevistadosEst.filter(a => a.nivelRiesgo === 'BAJO').length
 
   return (
     <div style={{ maxWidth: '1100px', margin: '0 auto', padding: '16px' }}>
@@ -149,6 +230,26 @@ export default function ListaEntrevistas() {
             >
               <option value="mis_alumnos">Mis Alumnos (Tutor)</option>
               <option value="todos">Todos los Alumnos (Admin)</option>
+            </select>
+          )}
+
+          {(isAdmin || filtroVista === 'todos') && (
+            <select
+              value={filtroEstado}
+              onChange={(e) => setFiltroEstado(e.target.value)}
+              style={{
+                padding: '8px 12px',
+                borderRadius: '6px',
+                border: `1px solid ${darkMode ? '#334155' : '#cbd5e1'}`,
+                backgroundColor: darkMode ? '#0f172a' : '#ffffff',
+                color: darkMode ? '#ffffff' : '#0f172a',
+                fontSize: '13px',
+                fontWeight: '600'
+              }}
+            >
+              <option value="ACTIVO">Alumnos Activos (Lista Normal)</option>
+              <option value="SUSPENDIDO">Suspensión Temporal</option>
+              <option value="TODOS">Todos los Estados</option>
             </select>
           )}
 
@@ -192,7 +293,7 @@ export default function ListaEntrevistas() {
         flexWrap: 'wrap'
       }}>
         {tabsList.map((tab) => {
-          const isActive = activeTab === tab;
+          const isActive = activeTab === tab || (tab === 'Estadísticas' && activeTab === 'Asistencias');
           const label = tab === 'HistorialGrupos' ? 'Historial de Grupos' : tab;
           return (
             <button
@@ -460,43 +561,287 @@ export default function ListaEntrevistas() {
             </div>
           )}
 
-          {/* VISTA ASISTENCIAS */}
-          {activeTab === 'Asistencias' && (
-            <div style={{ backgroundColor: darkMode ? '#18233c' : '#ffffff', borderRadius: '12px', border: `1px solid ${darkMode ? '#253652' : '#e2e8f0'}`, boxShadow: darkMode ? '0 4px 16px rgba(0,0,0,0.3)' : '0 2px 8px rgba(0,0,0,0.04)', overflow: 'hidden', marginBottom: '24px' }}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Nombre Completo</th>
-                    <th>Asistencia Semestral</th>
-                    <th>Estado</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {alumnos.map((alumno, idx) => {
-                    const asistencia = 100 - (idx * 3) % 15;
-                    const isLow = asistencia < 90;
-                    return (
-                      <tr key={alumno.id}>
-                        <td style={{ fontWeight: '600', color: darkMode ? '#ffffff' : '#1e293b' }}>{alumno.nombre} {alumno.apellido || ''}</td>
-                        <td style={{ fontWeight: '700' }}>{asistencia}%</td>
-                        <td>
-                          <span style={{
-                            padding: '4px 12px',
-                            borderRadius: '20px',
-                            fontSize: '11px',
-                            fontWeight: '800',
-                            backgroundColor: isLow ? '#fef2f2' : '#ecfdf5',
-                            color: isLow ? '#dc2626' : '#047857',
-                            border: `1px solid ${isLow ? '#fecaca' : '#a7f3d0'}`
-                          }}>
-                            {isLow ? 'ALERTA' : 'REGULAR'}
-                          </span>
+          {/* VISTA ESTADÍSTICAS DE ENTREVISTAS (Punto 10) */}
+          {(activeTab === 'Estadísticas' || activeTab === 'Asistencias') && (
+            <div>
+              {/* Barra de Filtros */}
+              <div style={{
+                display: 'flex',
+                gap: '16px',
+                marginBottom: '20px',
+                padding: '16px',
+                backgroundColor: darkMode ? '#18233c' : '#ffffff',
+                borderRadius: '12px',
+                border: `1px solid ${darkMode ? '#253652' : '#e2e8f0'}`,
+                alignItems: 'center',
+                flexWrap: 'wrap'
+              }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11px', fontWeight: '800', color: darkMode ? '#cbd5e1' : '#64748b', textTransform: 'uppercase', marginBottom: '4px' }}>
+                    Filtrar por Carrera / Especialidad:
+                  </label>
+                  <select
+                    value={filtroEstadisticaCarrera}
+                    onChange={(e) => setFiltroEstadisticaCarrera(e.target.value)}
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '6px',
+                      border: `1px solid ${darkMode ? '#334155' : '#cbd5e1'}`,
+                      backgroundColor: darkMode ? '#0f172a' : '#ffffff',
+                      color: darkMode ? '#ffffff' : '#0f172a',
+                      fontSize: '13px',
+                      minWidth: '220px'
+                    }}
+                  >
+                    <option value="">{isTutor && !isAdmin ? 'Todas mis carreras' : 'Todas las carreras'}</option>
+                    {listaCarreras.map((carr) => (
+                      <option key={carr} value={carr}>{carr}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {isAdmin && (
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', fontWeight: '800', color: darkMode ? '#cbd5e1' : '#64748b', textTransform: 'uppercase', marginBottom: '4px' }}>
+                      Filtrar por Tutor:
+                    </label>
+                    <select
+                      value={filtroEstadisticaTutor}
+                      onChange={(e) => setFiltroEstadisticaTutor(e.target.value)}
+                      style={{
+                        padding: '8px 12px',
+                        borderRadius: '6px',
+                        border: `1px solid ${darkMode ? '#334155' : '#cbd5e1'}`,
+                        backgroundColor: darkMode ? '#0f172a' : '#ffffff',
+                        color: darkMode ? '#ffffff' : '#0f172a',
+                        fontSize: '13px',
+                        minWidth: '220px'
+                      }}
+                    >
+                      <option value="">Todos los tutores</option>
+                      {tutoresDisponibles.map((tut) => (
+                        <option key={tut.id} value={tut.id}>
+                          {tut.nombre} {tut.apellido || ''} ({tut.email})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {(filtroEstadisticaCarrera || filtroEstadisticaTutor) && (
+                  <button
+                    onClick={() => { setFiltroEstadisticaCarrera(''); setFiltroEstadisticaTutor(''); }}
+                    style={{
+                      marginTop: '18px',
+                      padding: '8px 14px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      backgroundColor: '#64748b',
+                      color: '#ffffff',
+                      fontSize: '12px',
+                      fontWeight: '600',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Limpiar Filtros
+                  </button>
+                )}
+              </div>
+
+              {/* Tarjetas Principales de KPIs */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '20px' }}>
+                <div style={{ padding: '20px', backgroundColor: darkMode ? '#18233c' : '#ffffff', borderRadius: '14px', border: `1px solid ${darkMode ? '#253652' : '#e2e8f0'}`, boxShadow: darkMode ? '0 4px 16px rgba(0,0,0,0.3)' : '0 2px 8px rgba(0,0,0,0.04)' }}>
+                  <span style={{ fontSize: '11px', fontWeight: '800', color: darkMode ? '#cbd5e1' : '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.8px' }}>
+                    Total Alumnos
+                  </span>
+                  <div style={{ fontSize: '32px', fontWeight: '900', color: darkMode ? '#ffffff' : '#0f172a', marginTop: '6px' }}>
+                    {totalEst}
+                  </div>
+                  <span style={{ fontSize: '12px', color: darkMode ? '#94a3b8' : '#64748b' }}>
+                    En la vista/filtro actual
+                  </span>
+                </div>
+
+                <div style={{ padding: '20px', backgroundColor: darkMode ? '#18233c' : '#ffffff', borderRadius: '14px', border: `1px solid ${darkMode ? '#253652' : '#e2e8f0'}`, boxShadow: darkMode ? '0 4px 16px rgba(0,0,0,0.3)' : '0 2px 8px rgba(0,0,0,0.04)' }}>
+                  <span style={{ fontSize: '11px', fontWeight: '800', color: '#16a34a', textTransform: 'uppercase', letterSpacing: '0.8px' }}>
+                    Alumnos Entrevistados
+                  </span>
+                  <div style={{ fontSize: '32px', fontWeight: '900', color: '#16a34a', marginTop: '6px' }}>
+                    {entrevistadosEst.length} <span style={{ fontSize: '18px', fontWeight: '700' }}>({pctEntrevistados}%)</span>
+                  </div>
+                  <span style={{ fontSize: '12px', color: '#15803d' }}>
+                    Con entrevista real realizada
+                  </span>
+                </div>
+
+                <div style={{ padding: '20px', backgroundColor: darkMode ? '#18233c' : '#ffffff', borderRadius: '14px', border: `1px solid ${darkMode ? '#253652' : '#e2e8f0'}`, boxShadow: darkMode ? '0 4px 16px rgba(0,0,0,0.3)' : '0 2px 8px rgba(0,0,0,0.04)' }}>
+                  <span style={{ fontSize: '11px', fontWeight: '800', color: '#d97706', textTransform: 'uppercase', letterSpacing: '0.8px' }}>
+                    Alumnos No Entrevistados
+                  </span>
+                  <div style={{ fontSize: '32px', fontWeight: '900', color: '#d97706', marginTop: '6px' }}>
+                    {noEntrevistadosEst.length} <span style={{ fontSize: '18px', fontWeight: '700' }}>({pctNoEntrevistados}%)</span>
+                  </div>
+                  <span style={{ fontSize: '12px', color: '#b45309' }}>
+                    Pendientes de evaluación
+                  </span>
+                </div>
+              </div>
+
+              {/* Barra de progreso visual */}
+              <div style={{
+                backgroundColor: darkMode ? '#18233c' : '#ffffff',
+                padding: '16px 20px',
+                borderRadius: '12px',
+                border: `1px solid ${darkMode ? '#253652' : '#e2e8f0'}`,
+                marginBottom: '20px'
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: '700', marginBottom: '8px' }}>
+                  <span style={{ color: '#16a34a' }}>✅ Entrevistados: {pctEntrevistados}%</span>
+                  <span style={{ color: '#d97706' }}>⏳ No entrevistados: {pctNoEntrevistados}%</span>
+                </div>
+                <div style={{ height: '14px', width: '100%', backgroundColor: darkMode ? '#334155' : '#e2e8f0', borderRadius: '7px', overflow: 'hidden', display: 'flex' }}>
+                  <div style={{ width: `${pctEntrevistados}%`, backgroundColor: '#16a34a', transition: 'width 0.3s ease' }} title={`Entrevistados: ${pctEntrevistados}%`} />
+                  <div style={{ width: `${pctNoEntrevistados}%`, backgroundColor: '#f59e0b', transition: 'width 0.3s ease' }} title={`No entrevistados: ${pctNoEntrevistados}%`} />
+                </div>
+                <div style={{ display: 'flex', gap: '16px', marginTop: '12px', fontSize: '12px', flexWrap: 'wrap' }}>
+                  <span style={{ color: '#dc2626', fontWeight: '700' }}>● Riesgo Alto: {altoEst}</span>
+                  <span style={{ color: '#d97706', fontWeight: '700' }}>● Riesgo Medio: {medioEst}</span>
+                  <span style={{ color: '#2563eb', fontWeight: '700' }}>● Riesgo Bajo: {bajoEst}</span>
+                </div>
+              </div>
+
+              {/* Tabla de Alumnos con su estado real de entrevista */}
+              <div style={{ backgroundColor: darkMode ? '#18233c' : '#ffffff', borderRadius: '12px', border: `1px solid ${darkMode ? '#253652' : '#e2e8f0'}`, boxShadow: darkMode ? '0 4px 16px rgba(0,0,0,0.3)' : '0 2px 8px rgba(0,0,0,0.04)', overflow: 'hidden', marginBottom: '24px' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Código</th>
+                      <th>Nombre Completo</th>
+                      <th>Carrera</th>
+                      <th>Ciclo</th>
+                      <th>Grupo</th>
+                      {isAdmin && <th>Tutor</th>}
+                      <th>Estado Entrevista</th>
+                      <th style={{ textAlign: 'right' }}>Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {alumnosEstadistica.length === 0 ? (
+                      <tr>
+                        <td colSpan={isAdmin ? 8 : 7} style={{ textAlign: 'center', padding: '32px', color: darkMode ? '#94a3b8' : '#64748b' }}>
+                          No se encontraron alumnos para los filtros seleccionados.
                         </td>
                       </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
+                    ) : (
+                      alumnosEstadistica.map((alumno) => {
+                        const realizada = !!alumno.nivelRiesgo;
+                        return (
+                          <tr key={alumno.id}>
+                            <td style={{ fontWeight: '700', color: darkMode ? '#cbd5e1' : '#475569', fontSize: '12px' }}>
+                              {alumno.codigo || '—'}
+                            </td>
+                            <td style={{ fontWeight: '600', color: darkMode ? '#ffffff' : '#1e293b' }}>
+                              {alumno.nombre} {alumno.apellido || ''}
+                            </td>
+                            <td>{alumno.carrera || '—'}</td>
+                            <td>{alumno.semestre || '—'}</td>
+                            <td>{alumno.grupo || '—'}</td>
+                            {isAdmin && (
+                              <td style={{ fontSize: '12px', color: darkMode ? '#94a3b8' : '#475569' }}>
+                                {alumno.tutorNombre || (alumno.tutorId ? `Tutor #${alumno.tutorId}` : 'Sin tutor')}
+                              </td>
+                            )}
+                            <td>
+                              {realizada ? (
+                                <span style={{
+                                  padding: '4px 10px',
+                                  borderRadius: '20px',
+                                  fontSize: '11px',
+                                  fontWeight: '800',
+                                  backgroundColor: alumno.nivelRiesgo === 'ALTO' ? '#fef2f2' : alumno.nivelRiesgo === 'MEDIO' ? '#fffbeb' : '#ecfdf5',
+                                  color: alumno.nivelRiesgo === 'ALTO' ? '#dc2626' : alumno.nivelRiesgo === 'MEDIO' ? '#b45309' : '#047857',
+                                  border: `1px solid ${alumno.nivelRiesgo === 'ALTO' ? '#fecaca' : alumno.nivelRiesgo === 'MEDIO' ? '#fde68a' : '#a7f3d0'}`
+                                }}>
+                                  ✅ Realizada ({alumno.nivelRiesgo})
+                                </span>
+                              ) : (
+                                <span style={{
+                                  padding: '4px 10px',
+                                  borderRadius: '20px',
+                                  fontSize: '11px',
+                                  fontWeight: '800',
+                                  backgroundColor: '#fffbeb',
+                                  color: '#b45309',
+                                  border: '1px solid #fde68a'
+                                }}>
+                                  ⏳ No realizada
+                                </span>
+                              )}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                                <button
+                                  onClick={() => handleDescargarExcel(alumno.id, alumno.codigo)}
+                                  disabled={exportandoId === alumno.id}
+                                  title="Descargar Excel General (Hoja 1 Resumen + Hoja 2 Entrevistas)"
+                                  style={{
+                                    padding: '5px 10px',
+                                    fontSize: '11px',
+                                    borderRadius: '6px',
+                                    border: 'none',
+                                    backgroundColor: '#2e7d32',
+                                    color: '#ffffff',
+                                    fontWeight: '700',
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  {exportandoId === alumno.id ? 'Descargando...' : '📊 Excel'}
+                                </button>
+                                <button
+                                  onClick={() => navigate(`/admin/historial/${alumno.id}`)}
+                                  className="smre-btn-primary"
+                                  style={{ padding: '5px 10px', fontSize: '11px', backgroundColor: '#475569', borderRadius: '6px' }}
+                                >
+                                  Historial
+                                </button>
+                                {isAdmin && (
+                                  <button
+                                    onClick={() => {
+                                      setAlumnoParaCorregir(alumno);
+                                      setMostrarModalCorregir(true);
+                                    }}
+                                    style={{
+                                      padding: '5px 10px',
+                                      fontSize: '11px',
+                                      borderRadius: '6px',
+                                      border: 'none',
+                                      backgroundColor: '#0284c7',
+                                      color: '#ffffff',
+                                      fontWeight: '700',
+                                      cursor: 'pointer'
+                                    }}
+                                  >
+                                    ✏️ Corregir
+                                  </button>
+                                )}
+                                {isTutor && !realizada && alumno.estado !== 'SUSPENDIDO' && (
+                                  <button
+                                    onClick={() => navigate(`/admin/entrevistas/nueva/${alumno.id}`)}
+                                    className="smre-btn-primary"
+                                    style={{ padding: '5px 10px', fontSize: '11px', borderRadius: '6px' }}
+                                  >
+                                    Evaluar
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -517,6 +862,20 @@ export default function ListaEntrevistas() {
                     <tr key={alumno.id}>
                       <td style={{ fontWeight: '600', color: darkMode ? '#ffffff' : '#1e293b' }}>
                         {alumno.nombre} {alumno.apellido ? alumno.apellido : ''}
+                        {alumno.estado === 'SUSPENDIDO' && (
+                          <span style={{
+                            marginLeft: '8px',
+                            padding: '3px 8px',
+                            borderRadius: '12px',
+                            fontSize: '10px',
+                            fontWeight: '800',
+                            backgroundColor: '#fffbeb',
+                            color: '#b45309',
+                            border: '1px solid #fde68a'
+                          }}>
+                            SUSPENSIÓN TEMPORAL
+                          </span>
+                        )}
                       </td>
                       <td>
                         {alumno.nivelRiesgo ? (
@@ -538,8 +897,34 @@ export default function ListaEntrevistas() {
                         )}
                       </td>
                       <td style={{ textAlign: 'right' }}>
-                        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-                          {isTutor && (
+                        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                          <button
+                            onClick={() => handleDescargarExcel(alumno.id, alumno.codigo)}
+                            disabled={exportandoId === alumno.id}
+                            title="Descargar Excel General (Hoja 1 Resumen + Hoja 2 Entrevistas)"
+                            style={{
+                              padding: '6px 12px',
+                              fontSize: '12px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              backgroundColor: '#2e7d32',
+                              color: '#ffffff',
+                              fontWeight: '700',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {exportandoId === alumno.id ? '...' : '📊 Excel'}
+                          </button>
+                          {isAdmin && alumno.estado === 'SUSPENDIDO' && (
+                            <button
+                              onClick={() => navigate(`/admin/alumnos/especial?codigo=${alumno.codigo}`)}
+                              className="smre-btn-primary"
+                              style={{ padding: '6px 14px', fontSize: '12px', backgroundColor: '#d97706', borderRadius: '6px' }}
+                            >
+                              Asignar Especial
+                            </button>
+                          )}
+                          {isTutor && alumno.estado !== 'SUSPENDIDO' && (
                             <button
                               onClick={() => navigate(`/admin/entrevistas/nueva/${alumno.id}`)}
                               className="smre-btn-primary"
@@ -555,6 +940,26 @@ export default function ListaEntrevistas() {
                           >
                             Historial
                           </button>
+                          {isAdmin && (
+                            <button
+                              onClick={() => {
+                                setAlumnoParaCorregir(alumno);
+                                setMostrarModalCorregir(true);
+                              }}
+                              style={{
+                                padding: '6px 14px',
+                                fontSize: '12px',
+                                borderRadius: '6px',
+                                border: 'none',
+                                backgroundColor: '#0284c7',
+                                color: '#ffffff',
+                                fontWeight: '700',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              ✏️ Corregir
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -617,11 +1022,56 @@ export default function ListaEntrevistas() {
                       </span>
                     </div>
                   </div>
+
+                  <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '16px', paddingTop: '12px', borderTop: `1px solid ${darkMode ? '#253652' : '#f1f5f9'}` }}>
+                    <button
+                      onClick={() => handleDescargarExcel(alumno.id, alumno.codigo)}
+                      disabled={exportandoId === alumno.id}
+                      title="Descargar Excel General (Hoja 1 Resumen + Hoja 2 Entrevistas)"
+                      style={{ padding: '5px 10px', fontSize: '11px', borderRadius: '6px', border: 'none', backgroundColor: '#2e7d32', color: '#fff', fontWeight: '700', cursor: 'pointer' }}
+                    >
+                      {exportandoId === alumno.id ? '...' : '📊 Excel'}
+                    </button>
+                    <button
+                      onClick={() => navigate(`/admin/historial/${alumno.id}`)}
+                      className="smre-btn-primary"
+                      style={{ padding: '5px 10px', fontSize: '11px', backgroundColor: '#475569', borderRadius: '6px' }}
+                    >
+                      Historial
+                    </button>
+                    {isAdmin && (
+                      <button
+                        onClick={() => {
+                          setAlumnoParaCorregir(alumno);
+                          setMostrarModalCorregir(true);
+                        }}
+                        style={{ padding: '5px 10px', fontSize: '11px', borderRadius: '6px', border: 'none', backgroundColor: '#0284c7', color: '#fff', fontWeight: '700', cursor: 'pointer' }}
+                      >
+                        ✏️ Corregir
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
           )}
         </>
+      )}
+
+      {mostrarModalCorregir && (
+        <ModalCorregirAlumno
+          isOpen={mostrarModalCorregir}
+          alumnoInicial={alumnoParaCorregir}
+          onClose={() => {
+            setMostrarModalCorregir(false);
+            setAlumnoParaCorregir(null);
+          }}
+          onAlumnoActualizado={(updated) => {
+            setAlumnos(prev => prev.map(a => a.id === updated.id ? { ...a, ...updated } : a));
+            setMostrarModalCorregir(false);
+            setAlumnoParaCorregir(null);
+          }}
+        />
       )}
     </div>
   )

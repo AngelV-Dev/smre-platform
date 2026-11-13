@@ -21,6 +21,7 @@ public class AlumnoRiesgoDto {
     private String grupo;
     private NivelRiesgo nivelRiesgo;
     private Integer edad;
+    private com.tecsup.smre.student.domain.model.EstadoAlumno estado;
 
     public AlumnoRiesgoDto(Long id, String nombre, NivelRiesgo nivelRiesgo) {
         this.id = id;

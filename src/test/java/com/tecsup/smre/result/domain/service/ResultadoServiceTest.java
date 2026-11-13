@@ -2,12 +2,15 @@ package com.tecsup.smre.result.domain.service;
 
 import com.tecsup.smre.auth.domain.model.Role;
 import com.tecsup.smre.auth.domain.model.Usuario;
+import com.tecsup.smre.career.domain.service.CarreraService;
 import com.tecsup.smre.exception.ResourceNotFoundException;
 import com.tecsup.smre.exception.UnauthorizedException;
 import com.tecsup.smre.interview.domain.model.Entrevista;
 import com.tecsup.smre.interview.domain.model.NivelRiesgo;
 import com.tecsup.smre.result.application.dto.response.ResultadoResponseDto;
 import com.tecsup.smre.result.domain.port.out.ResultadoRepositoryPort;
+import com.tecsup.smre.student.domain.model.Alumno;
+import com.tecsup.smre.student.domain.port.out.StudentRepositoryPort;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -25,7 +28,9 @@ import static org.mockito.Mockito.when;
 class ResultadoServiceTest {
 
     private final ResultadoRepositoryPort repositoryPort = mock(ResultadoRepositoryPort.class);
-    private final ResultadoService service = new ResultadoService(repositoryPort);
+    private final StudentRepositoryPort studentRepositoryPort = mock(StudentRepositoryPort.class);
+    private final CarreraService carreraService = mock(CarreraService.class);
+    private final ResultadoService service = new ResultadoService(repositoryPort, studentRepositoryPort, carreraService);
 
     private Entrevista entrevistaDeEjemplo() {
         return Entrevista.builder()
@@ -152,6 +157,56 @@ class ResultadoServiceTest {
         assertTrue(excelBytes.length > 0);
         try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(excelBytes))) {
             assertNotNull(workbook.getSheet("Entrevista"));
+        }
+    }
+
+    @Test
+    void exportarHistorialAlumnoGeneraExcelConPorcentaje() throws Exception {
+        Alumno alumno = Alumno.builder()
+                .id(10L)
+                .codigo("2024001")
+                .nombre("Juana")
+                .apellido("Perez")
+                .carrera("Diseño y Desarrollo de Software")
+                .semestre("IV")
+                .build();
+
+        when(studentRepositoryPort.findById(10L)).thenReturn(Optional.of(alumno));
+        when(repositoryPort.findHistorialByAlumnoId(10L)).thenReturn(List.of(
+                entrevistaDeEjemplo(),
+                Entrevista.builder()
+                        .id(2L)
+                        .alumnoId("10")
+                        .tutorId("99")
+                        .tutorNombre("Karina Salas")
+                        .puntajeTotal(30)
+                        .nivelRiesgo(NivelRiesgo.MEDIO)
+                        .fecha(LocalDateTime.now().minusMonths(1))
+                        .build()
+        ));
+        when(carreraService.obtenerDuracionPorCarrera("Diseño y Desarrollo de Software")).thenReturn(6);
+
+        Usuario admin = Usuario.builder().id(1L).rol(Role.ADMIN).build();
+        byte[] bytes = service.exportarHistorialAlumno(10L, admin);
+
+        assertNotNull(bytes);
+        assertTrue(bytes.length > 0);
+        try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            Sheet sheet1 = workbook.getSheet("Resumen del Alumno");
+            assertNotNull(sheet1, "Debe contener la Hoja 1: Resumen del Alumno");
+            assertEquals("RESUMEN DEL ALUMNO - SMRE", sheet1.getRow(0).getCell(0).getStringCellValue());
+
+            Sheet sheet2 = workbook.getSheet("Entrevistas");
+            assertNotNull(sheet2, "Debe contener la Hoja 2: Entrevistas");
+            assertEquals("DETALLE DE ENTREVISTAS POR CICLO DE LA CARRERA", sheet2.getRow(0).getCell(0).getStringCellValue());
+
+            // Fila 0: Título, Fila 1: Espacio, Fila 2: Cabecera ("Ciclo", ..., "Estado")
+            // Fila 3: Ciclo 1 (realizada)
+            assertEquals("Realizada", sheet2.getRow(3).getCell(5).getStringCellValue());
+            // Fila 4: Ciclo 2 (realizada)
+            assertEquals("Realizada", sheet2.getRow(4).getCell(5).getStringCellValue());
+            // Fila 5: Ciclo 3 (no realizada)
+            assertEquals("No realizada", sheet2.getRow(5).getCell(5).getStringCellValue());
         }
     }
 }

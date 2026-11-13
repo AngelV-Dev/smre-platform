@@ -14,6 +14,7 @@ import Estadisticas from './pages/admin/Estadisticas';
 import RegistroAdmin from './pages/admin/RegistroAdmin';
 import MatriculaEmails from './pages/admin/MatriculaEmails';
 import RegistroAlumnoEspecial from './pages/admin/RegistroAlumnoEspecial';
+import ConfiguracionCarreras from './pages/admin/ConfiguracionCarreras';
 import PrivateRoute from './routes/PrivateRoute';
 import OAuthCallback from './pages/auth/OAuthCallback';
 import Perfil from './pages/profile/Perfil';
@@ -78,6 +79,13 @@ function App() {
         <Route path="alumnos/especial" element={
           <PrivateRoute allowedRoles={["ADMIN"]}>
             <RegistroAlumnoEspecial />
+          </PrivateRoute>
+        } />
+
+        {/* Configuración de Carreras y Duración (Punto 5) */}
+        <Route path="carreras" element={
+          <PrivateRoute allowedRoles={["ADMIN"]}>
+            <ConfiguracionCarreras />
           </PrivateRoute>
         } />
 

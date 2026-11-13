@@ -1,38 +1,250 @@
 package com.tecsup.smre.student.domain.service;
 
+import com.tecsup.smre.assignment.infrastructure.persistence.entity.AsignacionEntity;
+import com.tecsup.smre.assignment.infrastructure.persistence.repository.AsignacionJpaRepository;
+import com.tecsup.smre.auth.domain.model.Usuario;
 import com.tecsup.smre.exception.BadRequestException;
+import com.tecsup.smre.exception.ResourceNotFoundException;
+import com.tecsup.smre.interview.infrastructure.adapter.out.EntrevistaEntity;
+import com.tecsup.smre.interview.infrastructure.adapter.out.EntrevistaJpaRepository;
+import com.tecsup.smre.student.application.dto.request.CorregirAlumnoRequest;
 import com.tecsup.smre.student.application.dto.request.StudentRequest;
+import com.tecsup.smre.student.application.dto.response.AlumnoAuditLogDto;
+import com.tecsup.smre.student.application.dto.response.AlumnoCarreraHistorialDto;
 import com.tecsup.smre.student.application.dto.response.StudentResponse;
 import com.tecsup.smre.student.domain.model.Alumno;
+import com.tecsup.smre.student.domain.model.EstadoAlumno;
 import com.tecsup.smre.student.domain.port.in.ManageStudentUseCase;
 import com.tecsup.smre.student.domain.port.out.StudentRepositoryPort;
+import com.tecsup.smre.student.infrastructure.adapter.out.persistence.AlumnoAuditLogEntity;
+import com.tecsup.smre.student.infrastructure.adapter.out.persistence.AlumnoCarreraHistorialEntity;
+import com.tecsup.smre.student.infrastructure.adapter.out.persistence.JpaAlumnoAuditLogRepository;
+import com.tecsup.smre.student.infrastructure.adapter.out.persistence.JpaAlumnoCarreraHistorialRepository;
+import com.tecsup.smre.user.infrastructure.adapter.out.persistence.JpaTutorRepository;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 public class StudentService implements ManageStudentUseCase {
 
     private final StudentRepositoryPort studentRepositoryPort;
+    private final JpaAlumnoCarreraHistorialRepository carreraHistorialRepository;
+    private final JpaAlumnoAuditLogRepository auditLogRepository;
+    private final EntrevistaJpaRepository entrevistaJpaRepository;
+    private final AsignacionJpaRepository asignacionJpaRepository;
+    private final JpaTutorRepository jpaTutorRepository;
 
     public StudentService(StudentRepositoryPort studentRepositoryPort) {
+        this(studentRepositoryPort, null, null, null, null, null);
+    }
+
+    public StudentService(StudentRepositoryPort studentRepositoryPort,
+                          JpaAlumnoCarreraHistorialRepository carreraHistorialRepository,
+                          JpaAlumnoAuditLogRepository auditLogRepository) {
+        this(studentRepositoryPort, carreraHistorialRepository, auditLogRepository, null, null, null);
+    }
+
+    public StudentService(StudentRepositoryPort studentRepositoryPort,
+                          JpaAlumnoCarreraHistorialRepository carreraHistorialRepository,
+                          JpaAlumnoAuditLogRepository auditLogRepository,
+                          EntrevistaJpaRepository entrevistaJpaRepository,
+                          AsignacionJpaRepository asignacionJpaRepository,
+                          JpaTutorRepository jpaTutorRepository) {
         this.studentRepositoryPort = studentRepositoryPort;
+        this.carreraHistorialRepository = carreraHistorialRepository;
+        this.auditLogRepository = auditLogRepository;
+        this.entrevistaJpaRepository = entrevistaJpaRepository;
+        this.asignacionJpaRepository = asignacionJpaRepository;
+        this.jpaTutorRepository = jpaTutorRepository;
     }
 
     @Override
     public List<StudentResponse> findAll() {
         return studentRepositoryPort.findAll().stream()
+                .filter(alumno -> alumno.getEstado() == null || alumno.getEstado() == EstadoAlumno.ACTIVO)
                 .map(this::toResponse)
                 .toList();
     }
 
     @Override
+    public List<StudentResponse> findByEstado(EstadoAlumno estado) {
+        if (estado == null) {
+            return findAll();
+        }
+        return studentRepositoryPort.findAll().stream()
+                .filter(alumno -> {
+                    EstadoAlumno e = alumno.getEstado() != null ? alumno.getEstado() : EstadoAlumno.ACTIVO;
+                    return e == estado;
+                })
+                .map(this::toResponse)
+                .toList();
+    }
+
+    @Override
+    public Optional<StudentResponse> findByCodigo(String codigo) {
+        if (codigo == null || codigo.trim().isEmpty()) {
+            return Optional.empty();
+        }
+        return studentRepositoryPort.findByCodigo(codigo.trim())
+                .map(this::toResponse);
+    }
+
+    @Override
+    public Optional<StudentResponse> findById(Long id) {
+        if (id == null) return Optional.empty();
+        return studentRepositoryPort.findById(id).map(this::toResponse);
+    }
+
+    @Override
+    public StudentResponse corregir(Long id, CorregirAlumnoRequest request, Usuario solicitante) {
+        Alumno alumno = studentRepositoryPort.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("No se encontró el alumno con id: " + id));
+
+        List<String> cambios = new ArrayList<>();
+        if (!alumno.getNombre().equalsIgnoreCase(request.getNombre().trim())) {
+            cambios.add("Nombre: '" + alumno.getNombre() + "' -> '" + request.getNombre().trim() + "'");
+        }
+        if (!alumno.getApellido().equalsIgnoreCase(request.getApellido().trim())) {
+            cambios.add("Apellido: '" + alumno.getApellido() + "' -> '" + request.getApellido().trim() + "'");
+        }
+        boolean carreraCambio = !alumno.getCarrera().equalsIgnoreCase(request.getCarrera().trim());
+        if (carreraCambio) {
+            cambios.add("Carrera: '" + alumno.getCarrera() + "' -> '" + request.getCarrera().trim() + "'");
+        }
+        if (!alumno.getSemestre().equalsIgnoreCase(request.getSemestre().trim())) {
+            cambios.add("Ciclo/Semestre: '" + alumno.getSemestre() + "' -> '" + request.getSemestre().trim() + "'");
+        }
+        if (!alumno.getGrupo().equalsIgnoreCase(request.getGrupo().trim())) {
+            cambios.add("Grupo: '" + alumno.getGrupo() + "' -> '" + request.getGrupo().trim() + "'");
+        }
+        if (request.getEdad() != null && !request.getEdad().equals(alumno.getEdad())) {
+            cambios.add("Edad: " + alumno.getEdad() + " -> " + request.getEdad());
+        }
+
+        String carreraAnterior = alumno.getCarrera();
+        alumno.setNombre(request.getNombre().trim());
+        alumno.setApellido(request.getApellido().trim());
+        alumno.setCarrera(request.getCarrera().trim());
+        alumno.setSemestre(request.getSemestre().trim());
+        alumno.setGrupo(request.getGrupo().trim());
+        if (request.getEdad() != null) {
+            alumno.setEdad(request.getEdad());
+        }
+
+        Alumno guardado = studentRepositoryPort.save(alumno);
+
+        // Si cambió de carrera se registra en el historial de carreras del alumno
+        if (carreraCambio && carreraHistorialRepository != null) {
+            carreraHistorialRepository.save(AlumnoCarreraHistorialEntity.builder()
+                    .alumnoId(guardado.getId())
+                    .carrera(guardado.getCarrera())
+                    .carreraAnterior(carreraAnterior)
+                    .ciclo(guardado.getSemestre())
+                    .fechaRegistro(LocalDateTime.now())
+                    .motivo("Corrección manual de alumno")
+                    .build());
+        }
+
+        // Guardar auditoría (quién hizo el cambio y cuándo)
+        if (auditLogRepository != null) {
+            String detalle = cambios.isEmpty() ? "Sin cambios sustanciales" : String.join("; ", cambios);
+            String autorEmail = (solicitante != null && solicitante.getEmail() != null) ? solicitante.getEmail() : "admin@tecsup.edu.pe";
+            String autorNombre = (solicitante != null && solicitante.getNombre() != null) ? solicitante.getNombre() : "Administrador";
+
+            auditLogRepository.save(AlumnoAuditLogEntity.builder()
+                    .alumnoId(guardado.getId())
+                    .modificadoPorEmail(autorEmail)
+                    .modificadoPorNombre(autorNombre)
+                    .fechaModificacion(LocalDateTime.now())
+                    .detalleCambios(detalle)
+                    .build());
+        }
+
+        return toResponse(guardado);
+    }
+
+    @Override
+    public List<AlumnoCarreraHistorialDto> getHistorialCarreras(Long alumnoId) {
+        if (carreraHistorialRepository == null || alumnoId == null) return List.of();
+        return carreraHistorialRepository.findByAlumnoIdOrderByFechaRegistroAsc(alumnoId).stream()
+                .map(h -> AlumnoCarreraHistorialDto.builder()
+                        .id(h.getId())
+                        .alumnoId(h.getAlumnoId())
+                        .carrera(h.getCarrera())
+                        .carreraAnterior(h.getCarreraAnterior())
+                        .ciclo(h.getCiclo())
+                        .fechaRegistro(h.getFechaRegistro())
+                        .motivo(h.getMotivo())
+                        .build())
+                .toList();
+    }
+
+    @Override
+    public List<AlumnoAuditLogDto> getAuditLogs(Long alumnoId) {
+        if (auditLogRepository == null || alumnoId == null) return List.of();
+        return auditLogRepository.findByAlumnoIdOrderByFechaModificacionDesc(alumnoId).stream()
+                .map(a -> AlumnoAuditLogDto.builder()
+                        .id(a.getId())
+                        .alumnoId(a.getAlumnoId())
+                        .modificadoPorEmail(a.getModificadoPorEmail())
+                        .modificadoPorNombre(a.getModificadoPorNombre())
+                        .fechaModificacion(a.getFechaModificacion())
+                        .detalleCambios(a.getDetalleCambios())
+                        .build())
+                .toList();
+    }
+
+    @Override
     public StudentResponse create(StudentRequest request) {
-        if (studentRepositoryPort.existsByCodigo(request.getCodigo())) {
-            throw new BadRequestException("Ya existe un alumno con el código: " + request.getCodigo());
+        Optional<Alumno> existenteOpt = studentRepositoryPort.findByCodigo(request.getCodigo());
+        if (existenteOpt.isPresent()) {
+            Alumno al = existenteOpt.get();
+            boolean esEspecial = request.getTutorId() != null
+                    || (request.getGrupo() != null && request.getGrupo().equalsIgnoreCase("Especial"));
+
+            // Si estaba suspendido o se registra como Alumno Especial: se reactiva y actualiza su asignación
+            if (al.getEstado() == EstadoAlumno.SUSPENDIDO || esEspecial) {
+                String carreraAnt = al.getCarrera();
+                boolean carreraCambio = !al.getCarrera().equalsIgnoreCase(request.getCarrera());
+
+                al.setNombre(request.getNombre());
+                al.setApellido(request.getApellido());
+                al.setEmail(request.getEmail());
+                al.setCarrera(request.getCarrera());
+                al.setSemestre(request.getSemestre());
+                al.setGrupo(request.getGrupo());
+                if (request.getEdad() != null) {
+                    al.setEdad(request.getEdad());
+                }
+                if (request.getTutorId() != null) {
+                    al.setTutorId(request.getTutorId());
+                }
+                al.setEstado(EstadoAlumno.ACTIVO);
+                Alumno guardado = studentRepositoryPort.save(al);
+
+                if (carreraCambio && carreraHistorialRepository != null) {
+                    carreraHistorialRepository.save(AlumnoCarreraHistorialEntity.builder()
+                            .alumnoId(guardado.getId())
+                            .carrera(guardado.getCarrera())
+                            .carreraAnterior(carreraAnt)
+                            .ciclo(guardado.getSemestre())
+                            .fechaRegistro(LocalDateTime.now())
+                            .motivo("Reactivación o asignación especial")
+                            .build());
+                }
+
+                return toResponse(guardado);
+            } else {
+                throw new BadRequestException("Ya existe un alumno con el código: " + request.getCodigo());
+            }
         }
 
         Alumno alumno = Alumno.builder()
@@ -45,9 +257,22 @@ public class StudentService implements ManageStudentUseCase {
                 .grupo(request.getGrupo())
                 .edad(request.getEdad())
                 .tutorId(request.getTutorId())
+                .estado(EstadoAlumno.ACTIVO)
                 .build();
 
-        return toResponse(studentRepositoryPort.save(alumno));
+        Alumno guardado = studentRepositoryPort.save(alumno);
+        if (carreraHistorialRepository != null) {
+            carreraHistorialRepository.save(AlumnoCarreraHistorialEntity.builder()
+                    .alumnoId(guardado.getId())
+                    .carrera(guardado.getCarrera())
+                    .carreraAnterior(null)
+                    .ciclo(guardado.getSemestre())
+                    .fechaRegistro(LocalDateTime.now())
+                    .motivo("Registro inicial de alumno")
+                    .build());
+        }
+
+        return toResponse(guardado);
     }
 
     @Override
@@ -66,6 +291,9 @@ public class StudentService implements ManageStudentUseCase {
 
         List<Alumno> alumnos = new ArrayList<>();
         List<String> errores = new ArrayList<>();
+        Set<String> codigosEnArchivo = new HashSet<>();
+        Set<String> emailsEnArchivo = new HashSet<>();
+        Set<String> semestresEnCsv = new HashSet<>();
 
         // Formato esperado: codigo,nombre,apellido,email,carrera,semestre,grupo
         try (BufferedReader reader = new BufferedReader(
@@ -108,18 +336,26 @@ public class StudentService implements ManageStudentUseCase {
                     continue;
                 }
 
-                java.util.Optional<Alumno> alumnoExistente = studentRepositoryPort.findByCodigo(codigo);
+                Optional<Alumno> alumnoExistente = studentRepositoryPort.findByCodigo(codigo);
+                if (alumnoExistente.isEmpty() && !email.isEmpty()) {
+                    alumnoExistente = studentRepositoryPort.findByEmail(email);
+                }
+
+                Alumno alumno;
                 if (alumnoExistente.isPresent()) {
-                    Alumno al = alumnoExistente.get();
-                    al.setNombre(nombre);
-                    al.setApellido(apellido);
-                    al.setEmail(email);
-                    al.setCarrera(carrera);
-                    al.setSemestre(semestre);
-                    al.setGrupo(grupo);
-                    alumnos.add(al);
+                    alumno = alumnoExistente.get();
+                    alumno.setCodigo(codigo);
+                    alumno.setNombre(nombre);
+                    alumno.setApellido(apellido);
+                    alumno.setEmail(email);
+                    alumno.setCarrera(carrera);
+                    alumno.setSemestre(semestre);
+                    alumno.setGrupo(grupo);
+                    alumno.setEstado(EstadoAlumno.ACTIVO);
+                    // Si vuelve en el CSV regular, retoma la tutoría de su carrera
+                    alumno.setTutorId(null);
                 } else {
-                    alumnos.add(Alumno.builder()
+                    alumno = Alumno.builder()
                             .codigo(codigo)
                             .nombre(nombre)
                             .apellido(apellido)
@@ -127,8 +363,14 @@ public class StudentService implements ManageStudentUseCase {
                             .carrera(carrera)
                             .semestre(semestre)
                             .grupo(grupo)
-                            .build());
+                            .estado(EstadoAlumno.ACTIVO)
+                            .build();
                 }
+
+                codigosEnArchivo.add(codigo);
+                emailsEnArchivo.add(email.toLowerCase());
+                semestresEnCsv.add(semestre);
+                alumnos.add(alumno);
             }
 
         } catch (BadRequestException e) {
@@ -142,12 +384,131 @@ public class StudentService implements ManageStudentUseCase {
                     "No se pudo importar ningún alumno. Errores: " + String.join("; ", errores));
         }
 
-        return studentRepositoryPort.saveAll(alumnos).stream()
+        List<StudentResponse> guardados = studentRepositoryPort.saveAll(alumnos).stream()
                 .map(this::toResponse)
                 .toList();
+
+        // Suspensión temporal de los alumnos no presentes en el CSV
+        if (!alumnos.isEmpty()) {
+            List<Alumno> todos = studentRepositoryPort.findAll();
+            List<Alumno> aSuspender = new ArrayList<>();
+
+            for (Alumno al : todos) {
+                String cod = al.getCodigo();
+                String em = al.getEmail() != null ? al.getEmail().trim().toLowerCase() : "";
+
+                if ((cod != null && codigosEnArchivo.contains(cod)) || emailsEnArchivo.contains(em)) {
+                    continue;
+                }
+
+                boolean esEspecial = esAlumnoEspecial(al);
+                boolean vigente = esEspecial && tieneAsignacionVigente(al, semestresEnCsv);
+
+                if (vigente) {
+                    continue;
+                }
+
+                if (al.getEstado() != EstadoAlumno.SUSPENDIDO) {
+                    al.setEstado(EstadoAlumno.SUSPENDIDO);
+                    aSuspender.add(al);
+                }
+            }
+
+            if (!aSuspender.isEmpty()) {
+                studentRepositoryPort.saveAll(aSuspender);
+            }
+        }
+
+        return guardados;
+    }
+
+    private boolean esAlumnoEspecial(Alumno alumno) {
+        if (alumno == null) return false;
+        boolean grupoEspecial = alumno.getGrupo() != null && alumno.getGrupo().equalsIgnoreCase("Especial");
+        boolean tieneTutor = alumno.getTutorId() != null;
+        return grupoEspecial || tieneTutor;
+    }
+
+    private boolean tieneAsignacionVigente(Alumno alumno, Set<String> semestresEnCsv) {
+        if (alumno == null || alumno.getSemestre() == null || semestresEnCsv == null || semestresEnCsv.isEmpty()) {
+            return false;
+        }
+        if (alumno.getTutorId() == null) {
+            return false;
+        }
+        String semAlumno = alumno.getSemestre().trim();
+        for (String semCsv : semestresEnCsv) {
+            if (coincideCiclo(semAlumno, semCsv)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean coincideCiclo(String ciclo1, String ciclo2) {
+        if (ciclo1 == null || ciclo2 == null) return false;
+        String c1 = ciclo1.trim();
+        String c2 = ciclo2.trim();
+        if (c1.equalsIgnoreCase(c2)) return true;
+
+        String norm1 = normalizarCiclo(c1);
+        String norm2 = normalizarCiclo(c2);
+        return norm1 != null && norm1.equals(norm2);
+    }
+
+    private String normalizarCiclo(String ciclo) {
+        if (ciclo == null) return null;
+        String c = ciclo.trim().toUpperCase().replace("CICLO", "").trim();
+        return switch (c) {
+            case "1", "I" -> "1";
+            case "2", "II" -> "2";
+            case "3", "III" -> "3";
+            case "4", "IV" -> "4";
+            case "5", "V" -> "5";
+            case "6", "VI" -> "6";
+            default -> c;
+        };
     }
 
     private StudentResponse toResponse(Alumno alumno) {
+        String nivelRiesgo = null;
+        if (entrevistaJpaRepository != null && alumno.getId() != null) {
+            try {
+                List<EntrevistaEntity> list = entrevistaJpaRepository.findByAlumnoId(alumno.getId().toString());
+                if (list != null && !list.isEmpty()) {
+                    EntrevistaEntity latest = list.get(list.size() - 1);
+                    nivelRiesgo = latest.getNivelRiesgo() != null ? latest.getNivelRiesgo().name() : null;
+                }
+            } catch (Exception ignored) {}
+        }
+
+        Long tutorId = alumno.getTutorId();
+        String tutorNombre = null;
+        if (tutorId != null && jpaTutorRepository != null) {
+            try {
+                var tutOpt = jpaTutorRepository.findById(tutorId);
+                if (tutOpt.isPresent()) {
+                    var t = tutOpt.get();
+                    tutorNombre = ((t.getNombre() != null ? t.getNombre() : "") + " " + (t.getApellido() != null ? t.getApellido() : "")).trim();
+                }
+            } catch (Exception ignored) {}
+        }
+        if (tutorNombre == null && asignacionJpaRepository != null) {
+            try {
+                List<AsignacionEntity> asigs = asignacionJpaRepository.findAll();
+                for (AsignacionEntity as : asigs) {
+                    boolean matCarrera = as.getEspecialidad() != null && as.getEspecialidad().equalsIgnoreCase(alumno.getCarrera());
+                    boolean matPeriodo = as.getPeriodo() != null && as.getPeriodo().equalsIgnoreCase(alumno.getSemestre());
+                    boolean matGrupo = as.getGrupo() != null && as.getGrupo().equalsIgnoreCase(alumno.getGrupo());
+                    if (matCarrera && (matPeriodo || matGrupo)) {
+                        tutorNombre = as.getTutorNombre();
+                        tutorId = as.getTutorId();
+                        break;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
         return StudentResponse.builder()
                 .id(alumno.getId())
                 .codigo(alumno.getCodigo())
@@ -158,7 +519,10 @@ public class StudentService implements ManageStudentUseCase {
                 .semestre(alumno.getSemestre())
                 .grupo(alumno.getGrupo())
                 .edad(alumno.getEdad())
-                .tutorId(alumno.getTutorId())
+                .tutorId(tutorId)
+                .tutorNombre(tutorNombre)
+                .nivelRiesgo(nivelRiesgo)
+                .estado(alumno.getEstado() != null ? alumno.getEstado() : EstadoAlumno.ACTIVO)
                 .build();
     }
 }
