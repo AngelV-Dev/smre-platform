@@ -4,6 +4,7 @@ import com.tecsup.smre.common.dto.ApiResponse;
 import com.tecsup.smre.exception.ResourceNotFoundException;
 import com.tecsup.smre.security.UserPrincipal;
 import com.tecsup.smre.student.application.dto.request.CorregirAlumnoRequest;
+import com.tecsup.smre.student.application.dto.request.CrearAlumnoEspecialRequest;
 import com.tecsup.smre.student.application.dto.request.StudentRequest;
 import com.tecsup.smre.student.application.dto.response.AlumnoAuditLogDto;
 import com.tecsup.smre.student.application.dto.response.AlumnoCarreraHistorialDto;
@@ -124,9 +125,14 @@ public class StudentController {
     }
 
     @PostMapping("/especial")
-    @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<ApiResponse<StudentResponse>> createEspecial(@Valid @RequestBody StudentRequest request) {
-        StudentResponse response = manageStudentUseCase.create(request);
+    @PreAuthorize("hasAnyRole('ADMIN', 'ADMIN_TUTOR')")
+    public ResponseEntity<ApiResponse<StudentResponse>> createEspecial(
+            @Valid @RequestBody CrearAlumnoEspecialRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        StudentResponse response = manageStudentUseCase.crearAlumnoEspecial(
+                request,
+                principal != null ? principal.getUsuario() : null
+        );
         return ResponseEntity
                 .status(HttpStatus.CREATED)
                 .body(ApiResponse.success(response, "Alumno especial registrado correctamente"));

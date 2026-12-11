@@ -1,5 +1,7 @@
 package com.tecsup.smre.student.infrastructure.adapter.in.web;
 
+import com.tecsup.smre.assignment.infrastructure.persistence.entity.AsignacionEntity;
+import com.tecsup.smre.assignment.infrastructure.persistence.repository.AsignacionJpaRepository;
 import com.tecsup.smre.interview.domain.model.NivelRiesgo;
 import com.tecsup.smre.interview.infrastructure.adapter.out.EntrevistaEntity;
 import com.tecsup.smre.interview.infrastructure.adapter.out.EntrevistaJpaRepository;
@@ -45,9 +47,13 @@ public class StudentSuspensionIntegrationTest {
     @Autowired
     private EntrevistaJpaRepository entrevistaJpaRepository;
 
+    @Autowired
+    private AsignacionJpaRepository asignacionJpaRepository;
+
     @BeforeEach
     void setUp() {
         entrevistaJpaRepository.deleteAll();
+        asignacionJpaRepository.deleteAll();
         jpaAlumnoRepository.deleteAll();
     }
 
@@ -121,24 +127,30 @@ public class StudentSuspensionIntegrationTest {
                 .andExpect(jsonPath("$.data.length()").value(1))
                 .andExpect(jsonPath("$.data[0].codigo").value("ALU_PEDRO"));
 
-        // 5. El Admin registra a Pedro como Alumno Especial asignado a un tutor en Ciclo V
+        // 5. El Admin asigna a Pedro como Alumno Especial en Ciclo V con un tutor asignado en el periodo activo
+        asignacionJpaRepository.save(AsignacionEntity.builder()
+                .tutorId(1L)
+                .tutorNombre("Tutor Juan")
+                .periodo("2026-II")
+                .especialidad("Mecanica")
+                .ciclo("V")
+                .grupo("A")
+                .secciones("A")
+                .build());
+
         String jsonAlumnoEspecial = """
                 {
-                    "codigo": "ALU_PEDRO",
-                    "nombre": "Pedro",
-                    "apellido": "Gomez",
-                    "email": "pedro@tecsup.edu.pe",
-                    "carrera": "Mecanica",
-                    "semestre": "V",
-                    "grupo": "Especial",
-                    "tutorId": 1
+                    "carreraReal": "Mecanica",
+                    "carreraTutoria": "Mecanica",
+                    "ciclo": "V",
+                    "seccion": "A"
                 }
                 """;
 
-        mockMvc.perform(post("/api/v1/students/especial")
+        mockMvc.perform(post("/api/v1/students/" + pedro.getId() + "/asignar-especial")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(jsonAlumnoEspecial))
-                .andExpect(status().isCreated())
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.estado").value("ACTIVO"));
 
         // Pedro vuelve a estar ACTIVO y conserva su ID e historial
@@ -146,7 +158,8 @@ public class StudentSuspensionIntegrationTest {
         assertEquals(pedro.getId(), pedroEspecial.getId(), "Conserva el mismo ID");
         assertEquals(EstadoAlumno.ACTIVO, pedroEspecial.getEstado(), "Se reactivo como alumno especial");
         assertEquals(1L, pedroEspecial.getTutorId());
-        assertEquals("Especial", pedroEspecial.getGrupo());
+        assertEquals("V", pedroEspecial.getCicloTutoria());
+        assertEquals("A", pedroEspecial.getSeccionTutoria());
         assertEquals(1, entrevistaJpaRepository.findByAlumnoId(pedroEspecial.getId().toString()).size(), "Conserva su historial");
 
         // 6. Si se vuelve a subir el CSV del Ciclo V, Pedro como Alumno Especial VIGENTE no se suspende
@@ -209,11 +222,38 @@ public class StudentSuspensionIntegrationTest {
 
         AlumnoEntity mario = jpaAlumnoRepository.findByCodigo("ESP_MARIO").orElseThrow();
 
-        // 2. Asignar a Mario como Alumno Especial usando el nuevo endpoint (carreraReal=Mecanica, carreraTutoria=Software)
+        // 2. Crear asignación activa para (Diseño y Desarrollo de Software, Ciclo 5, Sección A) y asignar a Mario
+        asignacionJpaRepository.save(AsignacionEntity.builder()
+                .tutorId(5L)
+                .tutorNombre("Juan Perez")
+                .periodo("2026-II")
+                .especialidad("Diseño y Desarrollo de Software")
+                .ciclo("V")
+                .grupo("A")
+                .secciones("A")
+                .build());
+
+        // Intento en clase SIN tutor (Sección B) -> debe responder 409 Conflict
+        String jsonSinTutor = """
+                {
+                    "carreraReal": "Mecanica",
+                    "carreraTutoria": "Diseño y Desarrollo de Software",
+                    "ciclo": "V",
+                    "seccion": "B"
+                }
+                """;
+        mockMvc.perform(post("/api/v1/students/" + mario.getId() + "/asignar-especial")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonSinTutor))
+                .andExpect(status().isConflict());
+
+        // Asignación válida en clase CON tutor (Sección A)
         String jsonEspecial = """
                 {
                     "carreraReal": "Mecanica",
-                    "carreraTutoria": "Diseño y Desarrollo de Software"
+                    "carreraTutoria": "Diseño y Desarrollo de Software",
+                    "ciclo": "V",
+                    "seccion": "A"
                 }
                 """;
 
@@ -223,6 +263,7 @@ public class StudentSuspensionIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.carreraReal").value("Mecanica"))
                 .andExpect(jsonPath("$.data.carreraTutoria").value("Diseño y Desarrollo de Software"))
+                .andExpect(jsonPath("$.data.tutorId").value(5))
                 .andExpect(jsonPath("$.data.estado").value("ACTIVO"));
 
         // 3. Volver a subir CSV dentro del MISMO ciclo V (por ejemplo, con actualización de datos)

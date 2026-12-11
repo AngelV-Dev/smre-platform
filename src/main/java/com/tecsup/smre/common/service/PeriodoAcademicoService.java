@@ -210,8 +210,8 @@ public class PeriodoAcademicoService {
         boolean esEspecial = alumno.getTutorId() != null &&
                 ((usuarioId != null && alumno.getTutorId().equals(usuarioId))
                         || (tutorEntityId != null && alumno.getTutorId().equals(tutorEntityId)));
-        if (esEspecial) {
-            return true;
+        if (alumno.getTutorId() != null) {
+            return esEspecial;
         }
 
         if (asignacionesTutor == null || asignacionesTutor.isEmpty()) {

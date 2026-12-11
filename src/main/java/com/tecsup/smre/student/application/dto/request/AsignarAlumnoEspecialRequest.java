@@ -17,4 +17,10 @@ public class AsignarAlumnoEspecialRequest {
 
     @NotBlank(message = "La carrera con la que hará las tutorías es obligatoria")
     private String carreraTutoria;
+
+    @NotBlank(message = "El ciclo de tutoría es obligatorio")
+    private String ciclo;
+
+    @NotBlank(message = "La sección de tutoría es obligatoria")
+    private String seccion;
 }

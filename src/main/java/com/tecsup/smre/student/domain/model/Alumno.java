@@ -22,6 +22,8 @@ public class Alumno {
     private Long tutorId;
     private String carreraReal;
     private String carreraTutoria;
+    private String cicloTutoria;
+    private String seccionTutoria;
     @Builder.Default
     private EstadoAlumno estado = EstadoAlumno.ACTIVO;
 }

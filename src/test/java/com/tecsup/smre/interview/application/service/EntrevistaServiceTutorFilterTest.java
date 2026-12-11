@@ -210,16 +210,19 @@ class EntrevistaServiceTutorFilterTest {
     }
 
     @Test
-    @DisplayName("C2: Alumno Especial asignado directamente al tutor_id es visible para el tutor")
+    @DisplayName("C2: Alumno Especial asignado directamente al tutor_id es visible solo para su tutor y ningún otro")
     void alumnoEspecial_asignadoDirectamenteAlTutor_esVisible() {
-        // Tutor no tiene asignaciones ordinarias
-        when(assignmentRepo.findAll()).thenReturn(Collections.emptyList());
+        Assignment asgTutor = Assignment.builder()
+                .id(1L).tutorId(TUTOR_USER_ID).periodo("2026-II")
+                .especialidad("Diseño y Desarrollo de Software").ciclo("IV").grupo("A").build();
+        when(assignmentRepo.findAll()).thenReturn(List.of(asgTutor));
 
         Alumno especialPropio = Alumno.builder()
                 .id(301L)
                 .nombre("Alumno").apellido("Especial Propio")
+                .carrera("Diseño y Desarrollo de Software")
                 .semestre("IV")
-                .grupo("Especial")
+                .grupo("A")
                 .tutorId(TUTOR_USER_ID) // Asignado directamente a este tutor
                 .estado(EstadoAlumno.ACTIVO)
                 .build();
@@ -227,9 +230,10 @@ class EntrevistaServiceTutorFilterTest {
         Alumno especialAjeno = Alumno.builder()
                 .id(302L)
                 .nombre("Alumno").apellido("Especial Ajeno")
+                .carrera("Diseño y Desarrollo de Software")
                 .semestre("IV")
-                .grupo("Especial")
-                .tutorId(999L) // Asignado a otro tutor
+                .grupo("A")
+                .tutorId(999L) // Asignado a otro tutor: aunque coincida carrera/ciclo/grupo, NO debe verse
                 .estado(EstadoAlumno.ACTIVO)
                 .build();
 

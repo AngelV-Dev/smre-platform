@@ -1,134 +1,64 @@
 import { useState, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import api from '../../api/axiosInstance';
-import { useAuth } from '../../context/AuthContext';
 import { useDarkMode } from '../../context/DarkModeContext';
+import SelectorClaseTutoria from '../../components/shared/SelectorClaseTutoria';
 
 export default function RegistroAlumnoEspecial() {
   const navigate = useNavigate();
-  const location = useLocation();
-  const { auth } = useAuth();
   const { darkMode } = useDarkMode();
 
-  const [tutores, setTutores] = useState([]);
-  const [loadingTutores, setLoadingTutores] = useState(true);
   const [carreras, setCarreras] = useState([]);
-  const [loadingCarreras, setLoadingCarreras] = useState(true);
+  const [asignacionesPeriodo, setAsignacionesPeriodo] = useState([]);
+  const [periodoActivo, setPeriodoActivo] = useState('2026-II');
+  const [cargandoCatalogo, setCargandoCatalogo] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
   const [formData, setFormData] = useState({
-    tutorId: '',
     codigo: '',
+    email: '',
     nombre: '',
     apellido: '',
-    email: '',
-    carrera: '',
-    semestre: '',
-    grupo: 'Especial',
-    edad: ''
+    carreraReal: '',
+    carreraTutoria: ''
   });
-
-  const currentUser = auth?.user;
-
-  // Auto-cargar datos si viene ?codigo= en la URL
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const code = params.get('codigo');
-    if (code) {
-      const trimmed = code.trim();
-      setFormData(prev => ({ ...prev, codigo: trimmed }));
-      api.get(`/api/v1/students/codigo/${trimmed}`)
-        .then(res => {
-          const al = res.data.data;
-          if (al) {
-            setFormData(prev => ({
-              ...prev,
-              codigo: al.codigo || prev.codigo,
-              nombre: al.nombre || prev.nombre,
-              apellido: al.apellido || prev.apellido,
-              email: al.email || prev.email,
-              carrera: al.carrera || prev.carrera,
-              semestre: al.semestre || prev.semestre,
-              edad: al.edad || prev.edad
-            }));
-          }
-        })
-        .catch(() => {});
-    }
-  }, [location.search]);
-
-  const handleCodigoBlur = async () => {
-    const code = formData.codigo.trim();
-    if (!code) return;
-    try {
-      const res = await api.get(`/api/v1/students/codigo/${code}`);
-      const al = res.data.data;
-      if (al) {
-        setFormData(prev => ({
-          ...prev,
-          nombre: al.nombre || prev.nombre,
-          apellido: al.apellido || prev.apellido,
-          email: al.email || prev.email,
-          carrera: al.carrera || prev.carrera,
-          semestre: al.semestre || prev.semestre,
-          edad: al.edad || prev.edad
-        }));
-      }
-    } catch {
-      // Alumno nuevo, llenar normalmente
-    }
-  };
+  const [claseSeleccionada, setClaseSeleccionada] = useState(null);
 
   useEffect(() => {
-    const fetchTutores = async () => {
+    const cargarCatalogo = async () => {
       try {
-        setLoadingTutores(true);
-        const res = await api.get('/api/v1/admin/tutores');
-        const list = res.data.data || res.data || [];
-        setTutores(list);
+        setCargandoCatalogo(true);
+        const [resCarreras, resPeriodo] = await Promise.all([
+          api.get('/api/v1/carreras'),
+          api.get('/api/v1/periodo-activo')
+        ]);
+        const listCarreras = resCarreras.data?.data || [];
+        setCarreras(Array.isArray(listCarreras) ? listCarreras : []);
 
-        // Si el usuario actual es un tutor, auto-seleccionarlo por defecto
-        if (currentUser?.email) {
-          const matching = list.find(t => t.email?.toLowerCase() === currentUser.email?.toLowerCase());
-          if (matching) {
-            setFormData(prev => ({ ...prev, tutorId: matching.id }));
-          } else if (list.length > 0) {
-            setFormData(prev => ({ ...prev, tutorId: list[0].id }));
-          }
-        } else if (list.length > 0) {
-          setFormData(prev => ({ ...prev, tutorId: list[0].id }));
-        }
-      } catch (err) {
-        console.error('Error al cargar tutores:', err);
-        setError('No se pudo cargar la lista de tutores.');
-      } finally {
-        setLoadingTutores(false);
-      }
-    };
+        const pActivo = resPeriodo.data?.data?.periodo || resPeriodo.data?.periodo || '2026-II';
+        setPeriodoActivo(pActivo);
 
-    fetchTutores();
-  }, [currentUser]);
-
-  useEffect(() => {
-    const fetchCarreras = async () => {
-      try {
-        setLoadingCarreras(true);
-        const res = await api.get('/api/v1/carreras');
-        setCarreras(res.data.data || []);
+        const resAsg = await api.get(`/api/v1/admin/asignaciones?periodo=${encodeURIComponent(pActivo)}`);
+        setAsignacionesPeriodo(Array.isArray(resAsg.data) ? resAsg.data : []);
       } catch {
         setCarreras([]);
+        setAsignacionesPeriodo([]);
       } finally {
-        setLoadingCarreras(false);
+        setCargandoCatalogo(false);
       }
     };
-    fetchCarreras();
+    cargarCatalogo();
   }, []);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
+    setError('');
     setFormData(prev => ({ ...prev, [name]: value }));
+    if (name === 'carreraTutoria') {
+      setClaseSeleccionada(null);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -136,12 +66,14 @@ export default function RegistroAlumnoEspecial() {
     setError('');
     setSuccess('');
 
-    // Validaciones
-    if (!formData.tutorId) {
-      setError('Debe seleccionar un tutor responsable.');
-      return;
-    }
-    if (!formData.codigo.trim() || !formData.nombre.trim() || !formData.apellido.trim() || !formData.email.trim() || !formData.carrera.trim() || !formData.semestre.trim() || !formData.grupo.trim()) {
+    if (
+      !formData.codigo.trim() ||
+      !formData.email.trim() ||
+      !formData.nombre.trim() ||
+      !formData.apellido.trim() ||
+      !formData.carreraReal.trim() ||
+      !formData.carreraTutoria.trim()
+    ) {
       setError('Todos los campos marcados son obligatorios.');
       return;
     }
@@ -152,34 +84,38 @@ export default function RegistroAlumnoEspecial() {
       return;
     }
 
+    if (!claseSeleccionada) {
+      setError('Debe seleccionar una clase (Ciclo y Sección) con tutor asignado.');
+      return;
+    }
+
     try {
       setSubmitting(true);
       const payload = {
         codigo: formData.codigo.trim(),
+        email: emailTrim,
         nombre: formData.nombre.trim(),
         apellido: formData.apellido.trim(),
-        email: emailTrim,
-        carrera: formData.carrera.trim(),
-        semestre: formData.semestre.trim(),
-        grupo: formData.grupo.trim(),
-        edad: formData.edad ? parseInt(formData.edad, 10) : 20,
-        tutorId: parseInt(formData.tutorId, 10)
+        carreraReal: formData.carreraReal.trim(),
+        carreraTutoria: formData.carreraTutoria.trim(),
+        ciclo: claseSeleccionada.ciclo,
+        seccion: claseSeleccionada.seccion
       };
 
       await api.post('/api/v1/students/especial', payload);
 
-      setSuccess(`¡Alumno especial ${payload.nombre} ${payload.apellido} registrado exitosamente! Ahora es visible en la lista del tutor asignado.`);
+      setSuccess(
+        `¡Alumno especial ${payload.nombre} ${payload.apellido} registrado en ${payload.carreraTutoria} - Ciclo ${payload.ciclo} - Sección ${payload.seccion} (Tutor: ${claseSeleccionada.tutorNombre}, periodo ${periodoActivo})!`
+      );
       setFormData({
-        tutorId: formData.tutorId,
         codigo: '',
+        email: '',
         nombre: '',
         apellido: '',
-        email: '',
-        carrera: '',
-        semestre: '',
-        grupo: 'Especial',
-        edad: ''
+        carreraReal: '',
+        carreraTutoria: ''
       });
+      setClaseSeleccionada(null);
     } catch (err) {
       console.error(err);
       setError(err.response?.data?.message || 'Error al registrar el alumno especial.');
@@ -208,13 +144,13 @@ export default function RegistroAlumnoEspecial() {
   };
 
   return (
-    <div style={{ maxWidth: '800px', margin: '0 auto', padding: '24px' }}>
+    <div style={{ maxWidth: '860px', margin: '0 auto', padding: '24px' }}>
       <div style={{ marginBottom: '24px' }}>
         <h1 style={{ fontSize: '24px', fontWeight: '800', color: darkMode ? '#ffffff' : '#0f172a', margin: '0 0 6px 0' }}>
           Registro Manual de Alumno Especial
         </h1>
         <p style={{ color: darkMode ? '#94a3b8' : '#64748b', fontSize: '14px', margin: 0 }}>
-          Permite registrar a un alumno que no pertenece a un grupo regular de tutoría pero recibe tutoría asignada de otra carrera.
+          Registra un alumno especial y asígnalo a una clase con tutor del periodo activo ({periodoActivo}).
         </p>
       </div>
 
@@ -249,6 +185,7 @@ export default function RegistroAlumnoEspecial() {
         }}>
           <span>{success}</span>
           <button
+            type="button"
             onClick={() => navigate('/admin/entrevistas')}
             style={{
               backgroundColor: '#059669',
@@ -273,48 +210,23 @@ export default function RegistroAlumnoEspecial() {
         border: `1px solid ${darkMode ? '#253652' : '#e2e8f0'}`,
         boxShadow: '0 1px 4px rgba(0,0,0,0.06)'
       }}>
-
-        {/* 1. SELECCIÓN DE TUTOR */}
-        <div style={{ marginBottom: '24px' }}>
-          <label style={labelStyle}>
-            Tutor Responsable <span style={{ color: '#ef4444' }}>*</span>
-          </label>
-          <select
-            name="tutorId"
-            value={formData.tutorId}
-            onChange={handleChange}
-            disabled={loadingTutores || submitting}
-            style={inputStyle}
-          >
-            <option value="">-- Seleccionar Tutor Asignado --</option>
-            {tutores.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.nombre} {t.apellido} ({t.email})
-              </option>
-            ))}
-          </select>
-          <span style={{ fontSize: '12px', color: darkMode ? '#94a3b8' : '#64748b', marginTop: '4px', display: 'block' }}>
-            El alumno especial aparecerá directamente en la lista de entrevistas y evaluaciones de este tutor.
-          </span>
-        </div>
-
-        {/* 2. DATOS DEL ALUMNO */}
+        {/* 1. DATOS DEL ALUMNO */}
         <h3 style={{ fontSize: '15px', fontWeight: '700', color: darkMode ? '#38bdf8' : '#0284c7', marginBottom: '16px', borderBottom: `1px solid ${darkMode ? '#253652' : '#f1f5f9'}`, paddingBottom: '8px' }}>
           Datos del Alumno
         </h3>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '20px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '16px' }}>
           <div>
-            <label style={labelStyle}>Código del Alumno <span style={{ color: '#ef4444' }}>*</span></label>
+            <label style={labelStyle}>Código <span style={{ color: '#ef4444' }}>*</span></label>
             <input
               type="text"
               name="codigo"
-              placeholder="Ej. ESP001 o 2024099"
+              placeholder="Ej. ESP001 o 2026099"
               value={formData.codigo}
               onChange={handleChange}
-              onBlur={handleCodigoBlur}
               disabled={submitting}
               style={inputStyle}
+              required
             />
           </div>
 
@@ -328,11 +240,12 @@ export default function RegistroAlumnoEspecial() {
               onChange={handleChange}
               disabled={submitting}
               style={inputStyle}
+              required
             />
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '20px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '22px' }}>
           <div>
             <label style={labelStyle}>Nombres <span style={{ color: '#ef4444' }}>*</span></label>
             <input
@@ -343,6 +256,7 @@ export default function RegistroAlumnoEspecial() {
               onChange={handleChange}
               disabled={submitting}
               style={inputStyle}
+              required
             />
           </div>
 
@@ -356,77 +270,92 @@ export default function RegistroAlumnoEspecial() {
               onChange={handleChange}
               disabled={submitting}
               style={inputStyle}
+              required
             />
           </div>
         </div>
 
-        {/* 3. CARRERA, CICLO Y GRUPO */}
+        {/* 2. CARRERA DE ORIGEN Y CARRERA DE TUTORÍA */}
         <h3 style={{ fontSize: '15px', fontWeight: '700', color: darkMode ? '#38bdf8' : '#0284c7', marginBottom: '16px', borderBottom: `1px solid ${darkMode ? '#253652' : '#f1f5f9'}`, paddingBottom: '8px' }}>
-          Carrera, Ciclo y Grupo
+          Asignación de Tutoría Especial (Periodo {periodoActivo})
         </h3>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '24px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px', marginBottom: '18px' }}>
           <div>
-            <label style={labelStyle}>Carrera / Especialidad <span style={{ color: '#ef4444' }}>*</span></label>
+            <label style={labelStyle}>Carrera del alumno (origen) <span style={{ color: '#ef4444' }}>*</span></label>
             <select
-              name="carrera"
-              value={formData.carrera}
+              name="carreraReal"
+              value={formData.carreraReal}
               onChange={handleChange}
-              disabled={submitting || loadingCarreras}
+              disabled={submitting || cargandoCatalogo}
               style={inputStyle}
+              required
             >
-              <option value="">-- Seleccionar Carrera --</option>
-              {carreras.map((c) => (
-                <option key={c.id || c.nombre} value={c.nombre}>
-                  {c.nombre} ({c.duracionCiclos || 6} ciclos)
-                </option>
+              <option value="">-- Seleccionar Carrera de Origen --</option>
+              {carreras.map(c => (
+                <option key={c.id || c.nombre} value={c.nombre}>{c.nombre}</option>
               ))}
-              {/* Si la carrera actual no estuviera en la lista, permitir mantenerla */}
-              {formData.carrera && !carreras.some(c => c.nombre === formData.carrera) && (
-                <option value={formData.carrera}>{formData.carrera}</option>
-              )}
             </select>
           </div>
 
           <div>
-            <label style={labelStyle}>Ciclo / Semestre <span style={{ color: '#ef4444' }}>*</span></label>
-            <input
-              type="text"
-              name="semestre"
-              placeholder="Ej. Ciclo 3 o 2026-1"
-              value={formData.semestre}
+            <label style={labelStyle}>Carrera donde hará la tutoría <span style={{ color: '#ef4444' }}>*</span></label>
+            <select
+              name="carreraTutoria"
+              value={formData.carreraTutoria}
               onChange={handleChange}
-              disabled={submitting}
+              disabled={submitting || cargandoCatalogo}
               style={inputStyle}
-            />
-          </div>
-
-          <div>
-            <label style={labelStyle}>Grupo <span style={{ color: '#ef4444' }}>*</span></label>
-            <input
-              type="text"
-              name="grupo"
-              placeholder="Ej. Especial o ESP"
-              value={formData.grupo}
-              onChange={handleChange}
-              disabled={submitting}
-              style={inputStyle}
-            />
+              required
+            >
+              <option value="">-- Seleccionar Carrera para Tutorías --</option>
+              {carreras.map(c => (
+                <option key={c.id || c.nombre} value={c.nombre}>{c.nombre}</option>
+              ))}
+            </select>
           </div>
         </div>
 
-        {/* BOTONES */}
-        <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', marginTop: '24px' }}>
+        {/* 3. SELECTOR CICLO x SECCIÓN */}
+        <SelectorClaseTutoria
+          carreras={carreras}
+          carreraTutoria={formData.carreraTutoria}
+          asignacionesPeriodo={asignacionesPeriodo}
+          periodoActivo={periodoActivo}
+          claseSeleccionada={claseSeleccionada}
+          onSeleccionar={setClaseSeleccionada}
+          darkMode={darkMode}
+        />
+
+        {/* 4. RESUMEN ANTES DE GUARDAR */}
+        {claseSeleccionada && (
+          <div style={{
+            padding: '12px 14px',
+            borderRadius: '8px',
+            backgroundColor: darkMode ? '#064e3b' : '#ecfdf5',
+            border: '1px solid #10b981',
+            color: darkMode ? '#d1fae5' : '#065f46',
+            fontSize: '13px',
+            fontWeight: '600',
+            marginBottom: '20px'
+          }}>
+            El alumno <strong>{formData.nombre || '...'} {formData.apellido || ''}</strong> ({formData.carreraReal || 'sin carrera origen'}) hará tutoría en{' '}
+            <strong>{formData.carreraTutoria} - Ciclo {claseSeleccionada.ciclo} - Sección {claseSeleccionada.seccion}</strong> con el tutor{' '}
+            <strong>{claseSeleccionada.tutorNombre}</strong> (periodo {periodoActivo}).
+          </div>
+        )}
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', paddingTop: '12px', borderTop: `1px solid ${darkMode ? '#253652' : '#f1f5f9'}` }}>
           <button
             type="button"
             onClick={() => navigate('/admin/entrevistas')}
+            disabled={submitting}
             style={{
-              backgroundColor: 'transparent',
-              border: `1px solid ${darkMode ? '#334155' : '#cbd5e1'}`,
-              color: darkMode ? '#cbd5e1' : '#64748b',
               padding: '10px 20px',
               borderRadius: '8px',
-              fontSize: '14px',
+              border: `1px solid ${darkMode ? '#334155' : '#cbd5e1'}`,
+              backgroundColor: 'transparent',
+              color: darkMode ? '#cbd5e1' : '#475569',
               fontWeight: '600',
               cursor: 'pointer'
             }}
@@ -436,20 +365,20 @@ export default function RegistroAlumnoEspecial() {
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || !claseSeleccionada}
             style={{
-              backgroundColor: '#0284c7',
-              color: '#ffffff',
-              border: 'none',
               padding: '10px 24px',
               borderRadius: '8px',
-              fontSize: '14px',
+              border: 'none',
+              backgroundColor: !claseSeleccionada ? '#94a3b8' : '#0284c7',
+              color: '#ffffff',
               fontWeight: '700',
-              cursor: submitting ? 'not-allowed' : 'pointer',
-              boxShadow: '0 2px 6px rgba(2, 132, 199, 0.3)'
+              cursor: submitting || !claseSeleccionada ? 'not-allowed' : 'pointer',
+              boxShadow: claseSeleccionada ? '0 2px 6px rgba(2, 132, 199, 0.3)' : 'none',
+              opacity: submitting ? 0.7 : 1
             }}
           >
-            {submitting ? 'Guardando...' : 'Guardar Alumno Especial'}
+            {submitting ? 'Registrando...' : 'Registrar Alumno Especial'}
           </button>
         </div>
       </form>

@@ -6,7 +6,10 @@ import com.tecsup.smre.auth.domain.model.Role;
 import com.tecsup.smre.auth.domain.model.Usuario;
 import com.tecsup.smre.auth.domain.port.out.UsuarioRepositoryPort;
 import com.tecsup.smre.common.service.PeriodoAcademicoService;
+import com.tecsup.smre.exception.BadRequestException;
+import com.tecsup.smre.exception.ConflictException;
 import com.tecsup.smre.student.application.dto.request.CorregirAlumnoRequest;
+import com.tecsup.smre.student.application.dto.request.CrearAlumnoEspecialRequest;
 import com.tecsup.smre.student.application.dto.response.StudentResponse;
 import com.tecsup.smre.student.domain.model.Alumno;
 import com.tecsup.smre.student.domain.model.EstadoAlumno;
@@ -132,16 +135,34 @@ class StudentServiceTest {
                 .rol(Role.ADMIN)
                 .build();
 
+        AssignmentRepositoryPort assignmentRepo = mock(AssignmentRepositoryPort.class);
+        when(assignmentRepo.findAll()).thenReturn(List.of(
+                Assignment.builder()
+                        .id(10L).tutorId(5L).tutorNombre("Juan Perez")
+                        .periodo("2026-II").especialidad("Diseño y Desarrollo de Software")
+                        .ciclo("4").grupo("A").secciones("A").build()
+        ));
+
+        StudentService serviceConAsg = new StudentService(
+                studentRepositoryPort, carreraHistorialRepository, auditLogRepository,
+                null, null, null, new PeriodoAcademicoService(), assignmentRepo, null);
+
         com.tecsup.smre.student.application.dto.request.AsignarAlumnoEspecialRequest req =
-                new com.tecsup.smre.student.application.dto.request.AsignarAlumnoEspecialRequest("Mecanica", "Diseño y Desarrollo de Software");
+                new com.tecsup.smre.student.application.dto.request.AsignarAlumnoEspecialRequest(
+                        "Mecanica", "Diseño y Desarrollo de Software", "4", "A");
 
-        StudentResponse res = studentService.asignarAlumnoEspecial(2L, req, admin);
+        StudentResponse res = serviceConAsg.asignarAlumnoEspecial(2L, req, admin);
 
-        // Validar reactivación a ACTIVO y campos
+        // Validar reactivación a ACTIVO, tutor_id y campos de tutoría SIN sobrescribir semestre, grupo ni carrera originales
         assertEquals(EstadoAlumno.ACTIVO, res.getEstado());
         assertEquals("Mecanica", res.getCarreraReal());
         assertEquals("Diseño y Desarrollo de Software", res.getCarreraTutoria());
-        assertEquals("Diseño y Desarrollo de Software", res.getCarrera());
+        assertEquals("4", res.getCicloTutoria());
+        assertEquals("A", res.getSeccionTutoria());
+        assertEquals("Mecanica", res.getCarrera());
+        assertEquals("Ciclo 4", res.getSemestre());
+        assertEquals("A", res.getGrupo());
+        assertEquals(5L, res.getTutorId());
 
         // Validar historial de carreras
         ArgumentCaptor<AlumnoCarreraHistorialEntity> carreraCaptor = ArgumentCaptor.forClass(AlumnoCarreraHistorialEntity.class);
@@ -161,6 +182,67 @@ class StudentServiceTest {
         assertTrue(audit.getDetalleCambios().contains("Alumno Especial"));
         assertTrue(audit.getDetalleCambios().contains("Mecanica"));
         assertTrue(audit.getDetalleCambios().contains("Diseño y Desarrollo de Software"));
+    }
+
+    @Test
+    void asignarAlumnoEspecialAClaseSinTutorLanzaConflict409() {
+        Alumno suspendido = Alumno.builder()
+                .id(3L).codigo("2024100").nombre("Luis").apellido("Paredes")
+                .carrera("Mecanica").semestre("4").grupo("A").estado(EstadoAlumno.SUSPENDIDO).build();
+
+        when(studentRepositoryPort.findById(3L)).thenReturn(Optional.of(suspendido));
+
+        AssignmentRepositoryPort assignmentRepo = mock(AssignmentRepositoryPort.class);
+        when(assignmentRepo.findAll()).thenReturn(List.of()); // sin tutor asignado
+
+        StudentService serviceSinTutor = new StudentService(
+                studentRepositoryPort, carreraHistorialRepository, auditLogRepository,
+                null, null, null, new PeriodoAcademicoService(), assignmentRepo, null);
+
+        com.tecsup.smre.student.application.dto.request.AsignarAlumnoEspecialRequest req =
+                new com.tecsup.smre.student.application.dto.request.AsignarAlumnoEspecialRequest(
+                        "Mecanica", "Diseño y Desarrollo de Software", "4", "B");
+
+        assertThrows(ConflictException.class, () -> serviceSinTutor.asignarAlumnoEspecial(3L, req, null));
+        verify(studentRepositoryPort, never()).save(any());
+    }
+
+    @Test
+    void asignarAlumnoEspecialNoSobrescribeSemestreGrupoNiCarreraOriginal() {
+        Alumno alumno2024 = Alumno.builder()
+                .id(4L).codigo("2024002").nombre("Luis").apellido("Gonzales")
+                .carrera("Topografía y Geomática").semestre("2024-1").grupo("B")
+                .estado(EstadoAlumno.SUSPENDIDO).build();
+
+        when(studentRepositoryPort.findById(4L)).thenReturn(Optional.of(alumno2024));
+        when(studentRepositoryPort.save(any(Alumno.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AssignmentRepositoryPort assignmentRepo = mock(AssignmentRepositoryPort.class);
+        when(assignmentRepo.findAll()).thenReturn(List.of(
+                Assignment.builder()
+                        .id(11L).tutorId(6L).tutorNombre("Karina Salas")
+                        .periodo("2026-II").especialidad("Diseño y Desarrollo de Software")
+                        .ciclo("2").grupo("C").secciones("C").build()
+        ));
+
+        StudentService serviceConAsg = new StudentService(
+                studentRepositoryPort, carreraHistorialRepository, auditLogRepository,
+                null, null, null, new PeriodoAcademicoService(), assignmentRepo, null);
+
+        com.tecsup.smre.student.application.dto.request.AsignarAlumnoEspecialRequest req =
+                new com.tecsup.smre.student.application.dto.request.AsignarAlumnoEspecialRequest(
+                        "Topografía y Geomática", "Diseño y Desarrollo de Software", "2", "C");
+
+        StudentResponse res = serviceConAsg.asignarAlumnoEspecial(4L, req, null);
+
+        assertEquals("2024-1", res.getSemestre(), "semestre (periodo) original no debe cambiar");
+        assertEquals("B", res.getGrupo(), "grupo original no debe cambiar");
+        assertEquals("Topografía y Geomática", res.getCarrera(), "carrera original no debe cambiar");
+        assertEquals("Topografía y Geomática", res.getCarreraReal());
+        assertEquals("Diseño y Desarrollo de Software", res.getCarreraTutoria());
+        assertEquals("2", res.getCicloTutoria());
+        assertEquals("C", res.getSeccionTutoria());
+        assertEquals(6L, res.getTutorId());
     }
 
     @Test
@@ -224,5 +306,122 @@ class StudentServiceTest {
         } finally {
             SecurityContextHolder.clearContext();
         }
+    }
+
+    @Test
+    void crearAlumnoEspecialRegistraCorrectamenteConPeriodoActivoYTutorDeClase() {
+        AssignmentRepositoryPort assignmentRepo = mock(AssignmentRepositoryPort.class);
+        when(assignmentRepo.findAll()).thenReturn(List.of(
+                Assignment.builder()
+                        .id(20L).tutorId(8L).tutorNombre("Rosa Torres")
+                        .periodo("2026-2").especialidad("Diseño y Desarrollo de Software")
+                        .ciclo("3").grupo("B").secciones("B").build()
+        ));
+        when(studentRepositoryPort.existsByCodigo("2026901")).thenReturn(false);
+        when(studentRepositoryPort.findByCodigo("2026901")).thenReturn(Optional.empty());
+        when(studentRepositoryPort.existsByEmail("nuevo.especial@tecsup.edu.pe")).thenReturn(false);
+        when(studentRepositoryPort.findByEmail("nuevo.especial@tecsup.edu.pe")).thenReturn(Optional.empty());
+        when(studentRepositoryPort.save(any(Alumno.class))).thenAnswer(inv -> {
+            Alumno a = inv.getArgument(0);
+            a.setId(50L);
+            return a;
+        });
+
+        StudentService serviceConAsg = new StudentService(
+                studentRepositoryPort, carreraHistorialRepository, auditLogRepository,
+                null, null, null, new PeriodoAcademicoService(), assignmentRepo, null);
+
+        CrearAlumnoEspecialRequest req = CrearAlumnoEspecialRequest.builder()
+                .codigo("2026901")
+                .nombre("Mateo")
+                .apellido("Silva")
+                .email("Nuevo.Especial@TECSUP.EDU.PE")
+                .carreraReal("Mecatrónica Industrial")
+                .carreraTutoria("Diseño y Desarrollo de Software")
+                .ciclo("3")
+                .seccion("b")
+                .build();
+
+        Usuario admin = Usuario.builder().id(1L).nombre("Admin").email("admin@tecsup.edu.pe").rol(Role.ADMIN).build();
+        StudentResponse res = serviceConAsg.crearAlumnoEspecial(req, admin);
+
+        assertEquals(50L, res.getId());
+        assertEquals("2026901", res.getCodigo());
+        assertEquals("nuevo.especial@tecsup.edu.pe", res.getEmail());
+        assertEquals("2026-II", res.getSemestre());
+        assertEquals("Mecatrónica Industrial", res.getCarrera());
+        assertEquals("Mecatrónica Industrial", res.getCarreraReal());
+        assertEquals("Diseño y Desarrollo de Software", res.getCarreraTutoria());
+        assertEquals("3", res.getCicloTutoria());
+        assertEquals("B", res.getSeccionTutoria());
+        assertEquals("B", res.getGrupo());
+        assertEquals(8L, res.getTutorId());
+        assertEquals(EstadoAlumno.ACTIVO, res.getEstado());
+    }
+
+    @Test
+    void crearAlumnoEspecialEnClaseSinTutorLanzaConflict409() {
+        AssignmentRepositoryPort assignmentRepo = mock(AssignmentRepositoryPort.class);
+        when(assignmentRepo.findAll()).thenReturn(List.of());
+        when(studentRepositoryPort.existsByCodigo("2026902")).thenReturn(false);
+        when(studentRepositoryPort.findByCodigo("2026902")).thenReturn(Optional.empty());
+        when(studentRepositoryPort.existsByEmail("sintutor@tecsup.edu.pe")).thenReturn(false);
+        when(studentRepositoryPort.findByEmail("sintutor@tecsup.edu.pe")).thenReturn(Optional.empty());
+
+        StudentService serviceSinTutor = new StudentService(
+                studentRepositoryPort, carreraHistorialRepository, auditLogRepository,
+                null, null, null, new PeriodoAcademicoService(), assignmentRepo, null);
+
+        CrearAlumnoEspecialRequest req = CrearAlumnoEspecialRequest.builder()
+                .codigo("2026902")
+                .nombre("Lucia")
+                .apellido("Mora")
+                .email("sintutor@tecsup.edu.pe")
+                .carreraReal("Mecatrónica Industrial")
+                .carreraTutoria("Diseño y Desarrollo de Software")
+                .ciclo("4")
+                .seccion("C")
+                .build();
+
+        assertThrows(ConflictException.class, () -> serviceSinTutor.crearAlumnoEspecial(req, null));
+        verify(studentRepositoryPort, never()).save(any());
+    }
+
+    @Test
+    void crearAlumnoEspecialConCodigoRepetidoLanzaBadRequest() {
+        when(studentRepositoryPort.existsByCodigo("2024001")).thenReturn(true);
+
+        CrearAlumnoEspecialRequest req = CrearAlumnoEspecialRequest.builder()
+                .codigo("2024001")
+                .nombre("Juan")
+                .apellido("Diaz")
+                .email("juan.diaz@tecsup.edu.pe")
+                .carreraReal("Mecatrónica Industrial")
+                .carreraTutoria("Diseño y Desarrollo de Software")
+                .ciclo("1")
+                .seccion("A")
+                .build();
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () -> studentService.crearAlumnoEspecial(req, null));
+        assertTrue(ex.getMessage().contains("código"));
+        verify(studentRepositoryPort, never()).save(any());
+    }
+
+    @Test
+    void crearAlumnoEspecialConCorreoNoInstitucionalLanzaBadRequest() {
+        CrearAlumnoEspecialRequest req = CrearAlumnoEspecialRequest.builder()
+                .codigo("2026903")
+                .nombre("Elena")
+                .apellido("Rojas")
+                .email("elena@gmail.com")
+                .carreraReal("Mecatrónica Industrial")
+                .carreraTutoria("Diseño y Desarrollo de Software")
+                .ciclo("1")
+                .seccion("A")
+                .build();
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () -> studentService.crearAlumnoEspecial(req, null));
+        assertTrue(ex.getMessage().contains("@tecsup.edu.pe"));
+        verify(studentRepositoryPort, never()).save(any());
     }
 }

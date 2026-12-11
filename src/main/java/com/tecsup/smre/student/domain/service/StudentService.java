@@ -8,6 +8,7 @@ import com.tecsup.smre.auth.domain.model.Usuario;
 import com.tecsup.smre.auth.domain.port.out.UsuarioRepositoryPort;
 import com.tecsup.smre.common.service.PeriodoAcademicoService;
 import com.tecsup.smre.exception.BadRequestException;
+import com.tecsup.smre.exception.ConflictException;
 import com.tecsup.smre.exception.ResourceNotFoundException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -15,6 +16,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import com.tecsup.smre.interview.infrastructure.adapter.out.EntrevistaEntity;
 import com.tecsup.smre.interview.infrastructure.adapter.out.EntrevistaJpaRepository;
 import com.tecsup.smre.student.application.dto.request.CorregirAlumnoRequest;
+import com.tecsup.smre.student.application.dto.request.CrearAlumnoEspecialRequest;
 import com.tecsup.smre.student.application.dto.request.StudentRequest;
 import com.tecsup.smre.student.application.dto.response.AlumnoAuditLogDto;
 import com.tecsup.smre.student.application.dto.response.AlumnoCarreraHistorialDto;
@@ -326,14 +328,24 @@ public class StudentService implements ManageStudentUseCase {
         String carreraAnterior = alumno.getCarrera();
         String cReal = request.getCarreraReal().trim();
         String cTutoria = request.getCarreraTutoria().trim();
+        String ciclo = request.getCiclo().trim();
+        String seccion = request.getSeccion().trim().toUpperCase();
+
+        String periodoActivo = periodoAcademicoService.getPeriodoActivo();
+        Assignment asignacionDestino = buscarAsignacionActiva(cTutoria, ciclo, seccion, periodoActivo);
 
         alumno.setCarreraReal(cReal);
         alumno.setCarreraTutoria(cTutoria);
-        // La carrera activa del alumno para emparejar con asignaciones/tutores es carreraTutoria
-        alumno.setCarrera(cTutoria);
+        alumno.setCicloTutoria(ciclo);
+        alumno.setSeccionTutoria(seccion);
+        alumno.setTutorId(asignacionDestino.getTutorId());
         alumno.setEstado(EstadoAlumno.ACTIVO);
 
         Alumno guardado = studentRepositoryPort.save(alumno);
+
+        String tutorNombre = asignacionDestino.getTutorNombre() != null
+                ? asignacionDestino.getTutorNombre()
+                : "Tutor #" + asignacionDestino.getTutorId();
 
         // Registrar en historial de carreras del alumno
         if (carreraHistorialRepository != null) {
@@ -343,7 +355,8 @@ public class StudentService implements ManageStudentUseCase {
                     .carreraAnterior(carreraAnterior)
                     .ciclo(guardado.getSemestre())
                     .fechaRegistro(LocalDateTime.now())
-                    .motivo("Asignado como Alumno Especial (Carrera origen: " + cReal + ", Tutorías con: " + cTutoria + ")")
+                    .motivo("Asignado como Alumno Especial (Origen: " + cReal + ", Tutoría: " + cTutoria +
+                            " - Ciclo " + ciclo + " - Sección " + seccion + ", Tutor: " + tutorNombre + ")")
                     .build());
         }
 
@@ -351,7 +364,9 @@ public class StudentService implements ManageStudentUseCase {
         if (auditLogRepository != null) {
             String autorEmail = (solicitante != null && solicitante.getEmail() != null) ? solicitante.getEmail() : "admin@tecsup.edu.pe";
             String autorNombre = (solicitante != null && solicitante.getNombre() != null) ? solicitante.getNombre() : "Administrador";
-            String detalle = "Asignado como Alumno Especial. Carrera real: '" + cReal + "', Carrera tutorías: '" + cTutoria + "'. Reactivado a ACTIVO.";
+            String detalle = String.format(
+                    "Asignado como Alumno Especial. Carrera real: '%s', Tutoría: '%s' (Ciclo %s, Sección %s, Tutor: %s). Reactivado a ACTIVO.",
+                    cReal, cTutoria, ciclo, seccion, tutorNombre);
 
             auditLogRepository.save(AlumnoAuditLogEntity.builder()
                     .alumnoId(guardado.getId())
@@ -363,6 +378,104 @@ public class StudentService implements ManageStudentUseCase {
         }
 
         return toResponse(guardado);
+    }
+
+    @Override
+    public StudentResponse crearAlumnoEspecial(CrearAlumnoEspecialRequest request, Usuario solicitante) {
+        String codigo = request.getCodigo().trim();
+        String nombre = request.getNombre().trim();
+        String apellido = request.getApellido().trim();
+        String email = request.getEmail().trim().toLowerCase();
+        String cReal = request.getCarreraReal().trim();
+        String cTutoria = request.getCarreraTutoria().trim();
+        String ciclo = request.getCiclo().trim();
+        String seccion = request.getSeccion().trim().toUpperCase();
+
+        if (!email.endsWith("@tecsup.edu.pe")) {
+            throw new BadRequestException("El correo del alumno debe ser institucional (@tecsup.edu.pe).");
+        }
+
+        if (studentRepositoryPort.existsByCodigo(codigo) || studentRepositoryPort.findByCodigo(codigo).isPresent()) {
+            throw new BadRequestException("Ya existe un alumno registrado con el código: " + codigo);
+        }
+
+        if (studentRepositoryPort.existsByEmail(email) || studentRepositoryPort.findByEmail(email).isPresent()) {
+            throw new BadRequestException("Ya existe un alumno registrado con el correo: " + email);
+        }
+
+        String periodoActivo = periodoAcademicoService.getPeriodoActivo();
+        String periodoNormalizado = periodoAcademicoService.normalizar(periodoActivo);
+        Assignment asignacionDestino = buscarAsignacionActiva(cTutoria, ciclo, seccion, periodoActivo);
+
+        Alumno alumno = Alumno.builder()
+                .codigo(codigo)
+                .nombre(nombre)
+                .apellido(apellido)
+                .email(email)
+                .carrera(cReal)
+                .semestre(periodoNormalizado)
+                .grupo(seccion)
+                .edad(request.getEdad())
+                .carreraReal(cReal)
+                .carreraTutoria(cTutoria)
+                .cicloTutoria(ciclo)
+                .seccionTutoria(seccion)
+                .tutorId(asignacionDestino.getTutorId())
+                .estado(EstadoAlumno.ACTIVO)
+                .build();
+
+        Alumno guardado = studentRepositoryPort.save(alumno);
+
+        String tutorNombre = asignacionDestino.getTutorNombre() != null
+                ? asignacionDestino.getTutorNombre()
+                : "Tutor #" + asignacionDestino.getTutorId();
+
+        if (carreraHistorialRepository != null) {
+            carreraHistorialRepository.save(AlumnoCarreraHistorialEntity.builder()
+                    .alumnoId(guardado.getId())
+                    .carrera(cTutoria)
+                    .carreraAnterior(cReal)
+                    .ciclo(guardado.getSemestre())
+                    .fechaRegistro(LocalDateTime.now())
+                    .motivo("Registro manual de Alumno Especial (Origen: " + cReal + ", Tutoría: " + cTutoria +
+                            " - Ciclo " + ciclo + " - Sección " + seccion + ", Tutor: " + tutorNombre + ")")
+                    .build());
+        }
+
+        if (auditLogRepository != null) {
+            String autorEmail = (solicitante != null && solicitante.getEmail() != null) ? solicitante.getEmail() : "admin@tecsup.edu.pe";
+            String autorNombre = (solicitante != null && solicitante.getNombre() != null) ? solicitante.getNombre() : "Administrador";
+            String detalle = String.format(
+                    "Registro manual de Alumno Especial. Carrera real: '%s', Tutoría: '%s' (Ciclo %s, Sección %s, Tutor: %s, Periodo: %s).",
+                    cReal, cTutoria, ciclo, seccion, tutorNombre, periodoNormalizado);
+
+            auditLogRepository.save(AlumnoAuditLogEntity.builder()
+                    .alumnoId(guardado.getId())
+                    .modificadoPorEmail(autorEmail)
+                    .modificadoPorNombre(autorNombre)
+                    .fechaModificacion(LocalDateTime.now())
+                    .detalleCambios(detalle)
+                    .build());
+        }
+
+        return toResponse(guardado);
+    }
+
+    private Assignment buscarAsignacionActiva(String cTutoria, String ciclo, String seccion, String periodoActivo) {
+        Assignment asignacionDestino = cargarTodasAsignaciones().stream()
+                .filter(asg -> periodoAcademicoService.sonEquivalentes(asg.getPeriodo(), periodoActivo))
+                .filter(asg -> asg.getEspecialidad() != null && asg.getEspecialidad().trim().equalsIgnoreCase(cTutoria))
+                .filter(asg -> periodoAcademicoService.coincideCiclo(asg.getCiclo(), ciclo, periodoActivo))
+                .filter(asg -> asg.getGrupo() != null && asg.getGrupo().trim().equalsIgnoreCase(seccion))
+                .findFirst()
+                .orElse(null);
+
+        if (asignacionDestino == null || asignacionDestino.getTutorId() == null) {
+            throw new ConflictException(String.format(
+                    "No hay ningún tutor asignado a %s - Ciclo %s - Sección %s en el periodo activo (%s).",
+                    cTutoria, ciclo, seccion, periodoActivo));
+        }
+        return asignacionDestino;
     }
 
     @Override
@@ -594,15 +707,20 @@ public class StudentService implements ManageStudentUseCase {
     }
 
     private boolean tieneAsignacionVigente(Alumno alumno, Set<String> semestresEnCsv) {
-        if (alumno == null || alumno.getSemestre() == null || semestresEnCsv == null || semestresEnCsv.isEmpty()) {
+        if (alumno == null || semestresEnCsv == null || semestresEnCsv.isEmpty()) {
             return false;
         }
         if (alumno.getTutorId() == null && alumno.getCarreraTutoria() == null) {
             return false;
         }
-        String semAlumno = alumno.getSemestre().trim();
+        String cicloRef = (alumno.getCicloTutoria() != null && !alumno.getCicloTutoria().trim().isEmpty())
+                ? alumno.getCicloTutoria().trim()
+                : (alumno.getSemestre() != null ? alumno.getSemestre().trim() : null);
+        if (cicloRef == null || cicloRef.isEmpty()) {
+            return false;
+        }
         for (String semCsv : semestresEnCsv) {
-            if (coincideCiclo(semAlumno, semCsv)) {
+            if (coincideCiclo(cicloRef, semCsv)) {
                 return true;
             }
         }
@@ -688,6 +806,8 @@ public class StudentService implements ManageStudentUseCase {
                 .nivelRiesgo(nivelRiesgo)
                 .carreraReal(alumno.getCarreraReal())
                 .carreraTutoria(alumno.getCarreraTutoria())
+                .cicloTutoria(alumno.getCicloTutoria())
+                .seccionTutoria(alumno.getSeccionTutoria())
                 .estado(alumno.getEstado() != null ? alumno.getEstado() : EstadoAlumno.ACTIVO)
                 .build();
     }

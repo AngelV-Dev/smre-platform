@@ -174,6 +174,8 @@ public class CsvService implements CargaCsvUseCase, DescargarPlantillaCsvUseCase
                         alumno.setGrupo(grupo);
                         alumno.setCarreraReal(null);
                         alumno.setCarreraTutoria(null);
+                        alumno.setCicloTutoria(null);
+                        alumno.setSeccionTutoria(null);
                         alumno.setTutorId(null);
                     }
 
@@ -305,15 +307,20 @@ public class CsvService implements CargaCsvUseCase, DescargarPlantillaCsvUseCase
     }
 
     private boolean tieneAsignacionVigente(Alumno alumno, Set<String> semestresEnCsv) {
-        if (alumno == null || alumno.getSemestre() == null || semestresEnCsv == null || semestresEnCsv.isEmpty()) {
+        if (alumno == null || semestresEnCsv == null || semestresEnCsv.isEmpty()) {
             return false;
         }
         if (alumno.getTutorId() == null && alumno.getCarreraTutoria() == null) {
             return false;
         }
-        String semAlumno = alumno.getSemestre().trim();
+        String cicloRef = (alumno.getCicloTutoria() != null && !alumno.getCicloTutoria().trim().isEmpty())
+                ? alumno.getCicloTutoria().trim()
+                : (alumno.getSemestre() != null ? alumno.getSemestre().trim() : null);
+        if (cicloRef == null || cicloRef.isEmpty()) {
+            return false;
+        }
         for (String semCsv : semestresEnCsv) {
-            if (coincideCiclo(semAlumno, semCsv)) {
+            if (coincideCiclo(cicloRef, semCsv)) {
                 return true;
             }
         }
