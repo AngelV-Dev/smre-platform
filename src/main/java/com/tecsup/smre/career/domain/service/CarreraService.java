@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 public class CarreraService implements ManageCarreraUseCase {
 
     public static final int DURACION_DEFAULT = 6;
+    public static final int SECCIONES_DEFAULT = 4;
 
     private final CarreraRepositoryPort carreraRepositoryPort;
     private final StudentRepositoryPort studentRepositoryPort;
@@ -82,9 +83,17 @@ public class CarreraService implements ManageCarreraUseCase {
                 ? request.getDuracionCiclos()
                 : DURACION_DEFAULT;
 
+        int secciones = request.getCantidadSecciones() != null
+                ? request.getCantidadSecciones()
+                : SECCIONES_DEFAULT;
+        if (secciones < 1 || secciones > 10) {
+            throw new BadRequestException("La cantidad de secciones debe estar entre 1 y 10");
+        }
+
         Carrera nueva = carreraRepositoryPort.save(Carrera.builder()
                 .nombre(nombreTrim)
                 .duracionCiclos(duracion)
+                .cantidadSecciones(secciones)
                 .build());
 
         return toResponse(nueva);
@@ -151,6 +160,40 @@ public class CarreraService implements ManageCarreraUseCase {
                 .orElseThrow(() -> new ResourceNotFoundException("No se encontro la carrera con id: " + id));
 
         carrera.setDuracionCiclos(request.getDuracionCiclos());
+
+        if (request.getCantidadSecciones() != null) {
+            int nuevasSecciones = request.getCantidadSecciones();
+            if (nuevasSecciones < 1 || nuevasSecciones > 10) {
+                throw new BadRequestException("La cantidad de secciones debe estar entre 1 y 10");
+            }
+            char maxLetra = (char) ('A' + nuevasSecciones - 1);
+            String nombreNorm = normalizar(carrera.getNombre());
+
+            if (assignmentRepositoryPort != null) {
+                List<String> conflictos = assignmentRepositoryPort.findAll().stream()
+                        .filter(asg -> normalizar(asg.getEspecialidad()).equals(nombreNorm))
+                        .filter(asg -> {
+                            String g = asg.getGrupo() != null ? asg.getGrupo().trim().toUpperCase() : "";
+                            return g.length() == 1 && g.charAt(0) >= 'A' && g.charAt(0) <= 'Z' && g.charAt(0) > maxLetra;
+                        })
+                        .map(asg -> String.format("Periodo %s - Ciclo %s - Sección %s (Tutor: %s)",
+                                asg.getPeriodo() != null ? asg.getPeriodo() : "—",
+                                asg.getCiclo() != null ? asg.getCiclo() : "—",
+                                asg.getGrupo(),
+                                asg.getTutorNombre() != null ? asg.getTutorNombre() : "ID " + asg.getTutorId()))
+                        .toList();
+
+                if (!conflictos.isEmpty()) {
+                    throw new BadRequestException("No se puede reducir a " + nuevasSecciones +
+                            " secciones (A-" + maxLetra + ") porque existen asignaciones en secciones que dejarían de existir: " +
+                            String.join("; ", conflictos));
+                }
+            }
+            carrera.setCantidadSecciones(nuevasSecciones);
+        } else if (carrera.getCantidadSecciones() == null || carrera.getCantidadSecciones() < 1) {
+            carrera.setCantidadSecciones(SECCIONES_DEFAULT);
+        }
+
         Carrera updated = carreraRepositoryPort.save(carrera);
         return toResponse(updated);
     }
@@ -181,14 +224,19 @@ public class CarreraService implements ManageCarreraUseCase {
                 .orElseGet(() -> carreraRepositoryPort.save(Carrera.builder()
                         .nombre(cleanNombre)
                         .duracionCiclos(duracionCiclosDefault > 0 ? duracionCiclosDefault : DURACION_DEFAULT)
+                        .cantidadSecciones(SECCIONES_DEFAULT)
                         .build()));
     }
 
     private CarreraResponseDto toResponse(Carrera carrera) {
+        int secciones = carrera.getCantidadSecciones() != null && carrera.getCantidadSecciones() >= 1
+                ? carrera.getCantidadSecciones()
+                : SECCIONES_DEFAULT;
         return CarreraResponseDto.builder()
                 .id(carrera.getId())
                 .nombre(carrera.getNombre())
                 .duracionCiclos(carrera.getDuracionCiclos())
+                .cantidadSecciones(secciones)
                 .build();
     }
 }

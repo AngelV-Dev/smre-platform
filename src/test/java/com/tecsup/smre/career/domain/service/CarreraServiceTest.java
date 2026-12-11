@@ -2,6 +2,7 @@ package com.tecsup.smre.career.domain.service;
 
 import com.tecsup.smre.assignment.domain.model.Assignment;
 import com.tecsup.smre.assignment.domain.port.out.AssignmentRepositoryPort;
+import com.tecsup.smre.career.application.dto.request.ActualizarDuracionCarreraRequest;
 import com.tecsup.smre.career.application.dto.request.CrearCarreraRequest;
 import com.tecsup.smre.career.application.dto.response.CarreraResponseDto;
 import com.tecsup.smre.career.domain.model.Carrera;
@@ -127,5 +128,27 @@ class CarreraServiceTest {
     void eliminarCarreraInexistenteLanzaNotFound() {
         when(carreraRepositoryPort.findById(999L)).thenReturn(Optional.empty());
         assertThrows(ResourceNotFoundException.class, () -> carreraService.eliminarCarrera(999L));
+    }
+
+    @Test
+    void actualizarSeccionesBloqueaReduccionSiExistenAsignacionesEnSeccionesEliminadas() {
+        Carrera carrera = Carrera.builder()
+                .id(2L).nombre("Operaciones Mineras").duracionCiclos(6).cantidadSecciones(4).build();
+        when(carreraRepositoryPort.findById(2L)).thenReturn(Optional.of(carrera));
+
+        Assignment asgSeccionC = Assignment.builder()
+                .id(4L).tutorId(3L).tutorNombre("Tutor Prueba")
+                .periodo("2026-I").especialidad("Operaciones Mineras").ciclo("1").grupo("C").build();
+        when(assignmentRepositoryPort.findAll()).thenReturn(List.of(asgSeccionC));
+
+        ActualizarDuracionCarreraRequest req = ActualizarDuracionCarreraRequest.builder()
+                .duracionCiclos(6)
+                .cantidadSecciones(2) // solo A y B -> C dejaría de existir
+                .build();
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> carreraService.actualizarDuracion(2L, req));
+        assertTrue(ex.getMessage().contains("Sección C"));
+        verify(carreraRepositoryPort, never()).save(any());
     }
 }

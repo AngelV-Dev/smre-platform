@@ -1,10 +1,13 @@
 package com.tecsup.smre.assignment.infrastructure.adapter.in;
 
 import com.tecsup.smre.assignment.application.dto.request.AssignmentRequest;
+import com.tecsup.smre.assignment.application.dto.request.SincronizarAsignacionesRequest;
 import com.tecsup.smre.assignment.application.dto.response.AssignmentResponse;
+import com.tecsup.smre.assignment.application.dto.response.SincronizarAsignacionesResponse;
 import com.tecsup.smre.assignment.domain.port.in.CrearAsignacionUseCase;
 import com.tecsup.smre.assignment.domain.port.in.EliminarAsignacionUseCase;
 import com.tecsup.smre.assignment.domain.port.in.ListarAsignacionesUseCase;
+import com.tecsup.smre.assignment.domain.port.in.SincronizarAsignacionesTutorUseCase;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -19,13 +22,16 @@ public class AsignacionController {
     private final CrearAsignacionUseCase crearAsignacionUseCase;
     private final ListarAsignacionesUseCase listarAsignacionesUseCase;
     private final EliminarAsignacionUseCase eliminarAsignacionUseCase;
+    private final SincronizarAsignacionesTutorUseCase sincronizarAsignacionesTutorUseCase;
 
     public AsignacionController(CrearAsignacionUseCase crearAsignacionUseCase,
                                 ListarAsignacionesUseCase listarAsignacionesUseCase,
-                                EliminarAsignacionUseCase eliminarAsignacionUseCase) {
+                                EliminarAsignacionUseCase eliminarAsignacionUseCase,
+                                SincronizarAsignacionesTutorUseCase sincronizarAsignacionesTutorUseCase) {
         this.crearAsignacionUseCase = crearAsignacionUseCase;
         this.listarAsignacionesUseCase = listarAsignacionesUseCase;
         this.eliminarAsignacionUseCase = eliminarAsignacionUseCase;
+        this.sincronizarAsignacionesTutorUseCase = sincronizarAsignacionesTutorUseCase;
     }
 
     @PostMapping
@@ -46,6 +52,18 @@ public class AsignacionController {
             return ResponseEntity.ok(listarAsignacionesUseCase.listarPorPeriodo(periodo));
         }
         return ResponseEntity.ok(listarAsignacionesUseCase.listarTodo());
+    }
+
+    @GetMapping("/tutor/{tutorId}")
+    public ResponseEntity<List<AssignmentResponse>> listarPorTutor(@PathVariable Long tutorId) {
+        return ResponseEntity.ok(listarAsignacionesUseCase.listarPorTutorYPeriodoActivo(tutorId));
+    }
+
+    @PutMapping("/tutor/{tutorId}/sincronizar")
+    public ResponseEntity<SincronizarAsignacionesResponse> sincronizarTutor(
+            @PathVariable Long tutorId,
+            @Valid @RequestBody SincronizarAsignacionesRequest request) {
+        return ResponseEntity.ok(sincronizarAsignacionesTutorUseCase.sincronizarTutor(tutorId, request));
     }
 
     @DeleteMapping("/{id}")

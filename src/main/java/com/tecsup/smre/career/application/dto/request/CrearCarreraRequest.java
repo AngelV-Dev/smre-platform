@@ -22,4 +22,8 @@ public class CrearCarreraRequest {
     @Min(value = 1, message = "La duración mínima es 1 ciclo")
     @Max(value = 12, message = "La duración máxima es 12 ciclos")
     private Integer duracionCiclos;
+
+    @Min(value = 1, message = "La cantidad mínima de secciones es 1")
+    @Max(value = 10, message = "La cantidad máxima de secciones es 10")
+    private Integer cantidadSecciones;
 }

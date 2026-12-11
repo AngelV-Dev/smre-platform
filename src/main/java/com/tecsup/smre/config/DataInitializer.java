@@ -136,7 +136,7 @@ public class DataInitializer implements CommandLineRunner {
                     .nombre("Maria")
                     .apellido("Lopez")
                     .email("maria.lopez@tecsup.edu.pe")
-                    .carrera("Redes y Comunicaciones")
+                    .carrera("Administración de Redes y Comunicaciones")
                     .semestre("IV")
                     .grupo("B")
                     .edad(21)
@@ -168,8 +168,7 @@ public class DataInitializer implements CommandLineRunner {
                 "Mecatrónica y Gestión Automotriz",
                 "Operación de Plantas de Procesamiento de Minerales",
                 "Operaciones Mineras",
-                "Mecatrónica Industrial",
-                "Redes y Comunicaciones"
+                "Mecatrónica Industrial"
         );
 
         List<String> carreras4Ciclos = List.of(

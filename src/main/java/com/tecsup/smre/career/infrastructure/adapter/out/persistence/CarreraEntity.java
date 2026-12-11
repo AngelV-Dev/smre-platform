@@ -23,4 +23,8 @@ public class CarreraEntity {
 
     @Column(name = "duracion_ciclos", nullable = false)
     private Integer duracionCiclos;
+
+    @Column(name = "cantidad_secciones", nullable = false)
+    @Builder.Default
+    private Integer cantidadSecciones = 4;
 }

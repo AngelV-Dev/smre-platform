@@ -1,6 +1,11 @@
 import { useState, useEffect } from "react";
 import api from "../../api/axiosInstance";
 
+const generarLetrasSecciones = (cantidad) => {
+  const n = Math.max(1, Math.min(10, parseInt(cantidad, 10) || 4));
+  return Array.from({ length: n }, (_, idx) => String.fromCharCode(65 + idx));
+};
+
 export default function ConfiguracionCarreras() {
   const [carreras, setCarreras] = useState([]);
   const [cargando, setCargando] = useState(true);
@@ -8,12 +13,14 @@ export default function ConfiguracionCarreras() {
   const [exito, setExito] = useState(null);
   const [editandoId, setEditandoId] = useState(null);
   const [duracionEditada, setDuracionEditada] = useState(6);
+  const [seccionesEditadas, setSeccionesEditadas] = useState(4);
   const [guardando, setGuardando] = useState(false);
 
   // Estados para Crear Nueva Carrera
   const [mostrarModalCrear, setMostrarModalCrear] = useState(false);
   const [nuevoNombre, setNuevoNombre] = useState("");
   const [nuevaDuracion, setNuevaDuracion] = useState(6);
+  const [nuevasSecciones, setNuevasSecciones] = useState(4);
   const [creando, setCreando] = useState(false);
   const [errorModal, setErrorModal] = useState("");
 
@@ -40,6 +47,7 @@ export default function ConfiguracionCarreras() {
   const handleIniciarEdicion = (c) => {
     setEditandoId(c.id);
     setDuracionEditada(c.duracionCiclos || 6);
+    setSeccionesEditadas(c.cantidadSecciones || 4);
     setExito(null);
     setError(null);
   };
@@ -49,21 +57,31 @@ export default function ConfiguracionCarreras() {
   };
 
   const handleGuardarDuracion = async (id) => {
+    const secNum = parseInt(seccionesEditadas, 10);
+    if (isNaN(secNum) || secNum < 1 || secNum > 10) {
+      setError("La cantidad de secciones debe estar entre 1 y 10.");
+      return;
+    }
     setGuardando(true);
     setError(null);
     setExito(null);
     try {
       const res = await api.put(`/api/v1/carreras/${id}/duracion`, {
         duracionCiclos: parseInt(duracionEditada, 10),
+        cantidadSecciones: secNum,
       });
       const actualizada = res.data.data;
       setCarreras((prev) =>
-        prev.map((c) => (c.id === id ? { ...c, duracionCiclos: actualizada.duracionCiclos } : c))
+        prev.map((c) =>
+          c.id === id
+            ? { ...c, duracionCiclos: actualizada.duracionCiclos, cantidadSecciones: actualizada.cantidadSecciones }
+            : c
+        )
       );
-      setExito("Duración actualizada exitosamente.");
+      setExito("Carrera actualizada exitosamente.");
       setEditandoId(null);
     } catch (err) {
-      setError(err.response?.data?.message || "Error al actualizar duración.");
+      setError(err.response?.data?.message || "Error al actualizar la carrera.");
     } finally {
       setGuardando(false);
     }
@@ -76,12 +94,18 @@ export default function ConfiguracionCarreras() {
       setErrorModal("El nombre de la carrera no puede estar vacío.");
       return;
     }
+    const secNum = parseInt(nuevasSecciones, 10);
+    if (isNaN(secNum) || secNum < 1 || secNum > 10) {
+      setErrorModal("La cantidad de secciones debe estar entre 1 y 10.");
+      return;
+    }
 
     setCreando(true);
     try {
       const res = await api.post("/api/v1/carreras", {
         nombre: nuevoNombre.trim(),
         duracionCiclos: parseInt(nuevaDuracion, 10),
+        cantidadSecciones: secNum,
       });
       const creada = res.data.data;
       setCarreras((prev) => [...prev, creada]);
@@ -89,6 +113,7 @@ export default function ConfiguracionCarreras() {
       setMostrarModalCrear(false);
       setNuevoNombre("");
       setNuevaDuracion(6);
+      setNuevasSecciones(4);
     } catch (err) {
       setErrorModal(err.response?.data?.message || "Error al crear la carrera.");
     } finally {
@@ -131,6 +156,7 @@ export default function ConfiguracionCarreras() {
           onClick={() => {
             setNuevoNombre("");
             setNuevaDuracion(6);
+            setNuevasSecciones(4);
             setErrorModal("");
             setMostrarModalCrear(true);
           }}
@@ -192,8 +218,9 @@ export default function ConfiguracionCarreras() {
             <thead>
               <tr style={{ backgroundColor: "#f8fafc", borderBottom: "1px solid var(--color-border)" }}>
                 <th style={{ padding: "12px 16px", fontWeight: "600", color: "var(--color-text)" }}>Carrera</th>
-                <th style={{ padding: "12px 16px", fontWeight: "600", color: "var(--color-text)", width: "180px" }}>Duración (Ciclos)</th>
-                <th style={{ padding: "12px 16px", fontWeight: "600", color: "var(--color-text)", width: "220px", textAlign: "right" }}>Acción</th>
+                <th style={{ padding: "12px 16px", fontWeight: "600", color: "var(--color-text)", width: "160px" }}>Duración (Ciclos)</th>
+                <th style={{ padding: "12px 16px", fontWeight: "600", color: "var(--color-text)", width: "210px" }}>Secciones</th>
+                <th style={{ padding: "12px 16px", fontWeight: "600", color: "var(--color-text)", width: "200px", textAlign: "right" }}>Acción</th>
               </tr>
             </thead>
             <tbody>
@@ -230,6 +257,28 @@ export default function ConfiguracionCarreras() {
                           fontSize: "12px"
                         }}>
                           {c.duracionCiclos} ciclos
+                        </span>
+                      )}
+                    </td>
+                    <td style={{ padding: "12px 16px" }}>
+                      {enEdicion ? (
+                        <input
+                          type="number"
+                          min={1}
+                          max={10}
+                          value={seccionesEditadas}
+                          onChange={(e) => setSeccionesEditadas(e.target.value)}
+                          style={{
+                            width: "75px",
+                            padding: "6px 10px",
+                            borderRadius: "4px",
+                            border: "1px solid var(--color-border)",
+                            fontSize: "13px"
+                          }}
+                        />
+                      ) : (
+                        <span style={{ fontSize: "12px", color: "#334155", fontWeight: "600" }}>
+                          {c.cantidadSecciones || 4} ({generarLetrasSecciones(c.cantidadSecciones || 4).join(", ")})
                         </span>
                       )}
                     </td>
@@ -391,6 +440,31 @@ export default function ConfiguracionCarreras() {
                   <option value={4}>4 ciclos (Técnico)</option>
                   <option value={6}>6 ciclos (Tecnológico / Profesional)</option>
                 </select>
+              </div>
+
+              <div style={{ marginBottom: "20px" }}>
+                <label style={{ display: "block", fontSize: "13px", fontWeight: "600", color: "#334155", marginBottom: "6px" }}>
+                  Cantidad de secciones (1 a 10) <span style={{ color: "#ef4444" }}>*</span>
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={nuevasSecciones}
+                  onChange={(e) => setNuevasSecciones(e.target.value)}
+                  required
+                  style={{
+                    width: "100%",
+                    padding: "9px 12px",
+                    borderRadius: "6px",
+                    border: "1px solid var(--color-border)",
+                    fontSize: "14px",
+                    boxSizing: "border-box"
+                  }}
+                />
+                <span style={{ fontSize: "11px", color: "#64748b", marginTop: "4px", display: "block" }}>
+                  Secciones generadas: {generarLetrasSecciones(nuevasSecciones).join(", ")}
+                </span>
               </div>
 
               <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>

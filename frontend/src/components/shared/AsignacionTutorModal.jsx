@@ -3,27 +3,9 @@ import api from "../../api/axiosInstance";
 import { normalizarPeriodo } from "../../utils/periodoHelper";
 import "../layout/Layout.css";
 
-const CARRERAS = [
-  "Administración de Redes y Comunicaciones",
-  "Diseño y Desarrollo de Software",
-  "Electricidad Industrial con mención en Sistemas Eléctricos de Potencia",
-  "Electrónica y Automatización Industrial",
-  "Gestión de Seguridad y Salud en el Trabajo",
-  "Gestión y Mantenimiento de Maquinaria Pesada",
-  "Mantenimiento y Gestión de Plantas Industriales",
-  "Mecatrónica y Gestión Automotriz",
-  "Operación de Plantas de Procesamiento de Minerales",
-  "Operaciones Mineras",
-  "Marketing Digital Analítico",
-  "Mecatrónica Industrial",
-  "Topografía y Geomática",
-];
-
-const CICLOS = ["1", "2", "3", "4", "5", "6"];
-const GRUPOS = ["A", "B", "C", "D", "E", "F", "G"];
-
 const AsignacionTutorModal = ({ isOpen, onClose, onSaved, periodoDefault = "2026-II" }) => {
   const [tutores, setTutores] = useState([]);
+  const [carreras, setCarreras] = useState([]);
   const [loadingTutores, setLoadingTutores] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -39,24 +21,39 @@ const AsignacionTutorModal = ({ isOpen, onClose, onSaved, periodoDefault = "2026
 
   useEffect(() => {
     if (!isOpen) return;
-    const cargarTutores = async () => {
+    const cargarDatos = async () => {
       setLoadingTutores(true);
       try {
-        const res = await api.get("/api/v1/admin/tutores");
-        setTutores(res.data.data || []);
+        const [resTutores, resCarreras] = await Promise.all([
+          api.get("/api/v1/admin/tutores"),
+          api.get("/api/v1/carreras"),
+        ]);
+        setTutores(resTutores.data.data || []);
+        setCarreras(resCarreras.data.data || []);
       } catch {
         setTutores([]);
+        setCarreras([]);
       } finally {
         setLoadingTutores(false);
       }
     };
-    cargarTutores();
+    cargarDatos();
     // Reset form on open con periodo activo
     setForm({ tutorId: "", periodo: periodoDefault || "2026-II", especialidad: "", ciclo: "", grupo: "", secciones: "" });
     setError("");
   }, [isOpen, periodoDefault]);
 
   if (!isOpen) return null;
+
+  const carreraSeleccionada = carreras.find((c) => c.nombre === form.especialidad);
+  const ciclosDisponibles = Array.from(
+    { length: Math.max(1, carreraSeleccionada?.duracionCiclos || 6) },
+    (_, i) => String(i + 1)
+  );
+  const gruposDisponibles = Array.from(
+    { length: Math.max(1, Math.min(10, carreraSeleccionada?.cantidadSecciones || 4)) },
+    (_, i) => String.fromCharCode(65 + i)
+  );
 
   const handleChange = (e) => {
     setForm({ ...form, [e.target.name]: e.target.value });
@@ -124,8 +121,8 @@ const AsignacionTutorModal = ({ isOpen, onClose, onSaved, periodoDefault = "2026
             <label>Carrera</label>
             <select name="especialidad" value={form.especialidad} onChange={handleChange} required>
               <option value="">Seleccionar carrera...</option>
-              {CARRERAS.map((c) => (
-                <option key={c} value={c}>{c}</option>
+              {carreras.map((c) => (
+                <option key={c.id || c.nombre} value={c.nombre}>{c.nombre}</option>
               ))}
             </select>
           </div>
@@ -135,7 +132,7 @@ const AsignacionTutorModal = ({ isOpen, onClose, onSaved, periodoDefault = "2026
             <label>Ciclo</label>
             <select name="ciclo" value={form.ciclo} onChange={handleChange} required>
               <option value="">Seleccionar ciclo...</option>
-              {CICLOS.map((c) => (
+              {ciclosDisponibles.map((c) => (
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>
@@ -143,10 +140,10 @@ const AsignacionTutorModal = ({ isOpen, onClose, onSaved, periodoDefault = "2026
 
           {/* Grupo */}
           <div className="modal-form-group">
-            <label>Grupo</label>
+            <label>Grupo / Sección</label>
             <select name="grupo" value={form.grupo} onChange={handleChange} required>
-              <option value="">Seleccionar grupo...</option>
-              {GRUPOS.map((g) => (
+              <option value="">Seleccionar sección...</option>
+              {gruposDisponibles.map((g) => (
                 <option key={g} value={g}>{g}</option>
               ))}
             </select>
