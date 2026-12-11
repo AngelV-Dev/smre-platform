@@ -136,27 +136,16 @@ export default function EditarTutor() {
           />
         </div>
         <div>
-          <label className="block text-xs font-bold text-gray-600 mb-1" style={{ display: 'block', marginBottom: '6px' }}>Email:</label>
+          <label className="block text-xs font-bold text-gray-600 mb-1" style={{ display: 'block', marginBottom: '6px' }}>Email institucional:</label>
           <input 
             name="email" 
             type="email" 
             value={form.email} 
             disabled
             className="smre-input" 
-            style={{ backgroundColor: '#f3f4f6', color: '#9ca3af', cursor: 'not-allowed' }}
+            style={{ backgroundColor: '#f3f4f6', color: '#6b7280', cursor: 'not-allowed' }}
           />
-          <p className="text-xs text-gray-400 mt-1" style={{ marginTop: '4px', fontSize: '11px', color: '#9ca3af' }}>El email no se puede modificar</p>
-        </div>
-        <div>
-          <label className="block text-xs font-bold text-gray-600 mb-1" style={{ display: 'block', marginBottom: '6px' }}>Nueva contraseña (opcional):</label>
-          <input 
-            name="password" 
-            type="password" 
-            value={form.password} 
-            onChange={handleChange}
-            placeholder="Dejar vacío para no cambiar"
-            className="smre-input" 
-          />
+          <p className="text-xs text-gray-400 mt-1" style={{ marginTop: '4px', fontSize: '11px', color: '#9ca3af' }}>Acceso gestionado mediante Google OAuth2 (@tecsup.edu.pe)</p>
         </div>
 
         <fieldset style={{ border: '1px solid #d1d5db', borderRadius: '8px', padding: '14px' }}>

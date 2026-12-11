@@ -21,5 +21,6 @@ public interface ManageStudentUseCase {
     StudentResponse corregir(Long id, CorregirAlumnoRequest request, Usuario solicitante);
     List<AlumnoCarreraHistorialDto> getHistorialCarreras(Long alumnoId);
     List<AlumnoAuditLogDto> getAuditLogs(Long alumnoId);
+    StudentResponse asignarAlumnoEspecial(Long id, com.tecsup.smre.student.application.dto.request.AsignarAlumnoEspecialRequest request, Usuario solicitante);
 }
 

@@ -4,6 +4,7 @@ import com.tecsup.smre.assignment.domain.model.Assignment;
 import com.tecsup.smre.assignment.domain.port.out.AssignmentRepositoryPort;
 import com.tecsup.smre.auth.infrastructure.adapter.out.persistence.JpaUsuarioRepository;
 import com.tecsup.smre.auth.infrastructure.adapter.out.persistence.UsuarioEntity;
+import com.tecsup.smre.common.service.PeriodoAcademicoService;
 import com.tecsup.smre.exception.BadRequestException;
 import com.tecsup.smre.interview.application.dto.response.GrupoEntrevistasDto;
 import com.tecsup.smre.interview.application.dto.response.ResumenEntrevistasResponseDto;
@@ -34,6 +35,7 @@ class GetResumenEntrevistasAdminServiceTest {
     private JpaUsuarioRepository jpaUsuarioRepository;
 
     private GetResumenEntrevistasAdminService service;
+    private PeriodoAcademicoService periodoAcademicoService;
 
     @BeforeEach
     void setUp() {
@@ -42,13 +44,15 @@ class GetResumenEntrevistasAdminServiceTest {
         assignmentRepositoryPort = mock(AssignmentRepositoryPort.class);
         tutorRepositoryPort = mock(TutorRepositoryPort.class);
         jpaUsuarioRepository = mock(JpaUsuarioRepository.class);
+        periodoAcademicoService = new PeriodoAcademicoService();
 
         service = new GetResumenEntrevistasAdminService(
                 studentRepositoryPort,
                 entrevistaJpaRepository,
                 assignmentRepositoryPort,
                 tutorRepositoryPort,
-                jpaUsuarioRepository
+                jpaUsuarioRepository,
+                periodoAcademicoService
         );
     }
 
@@ -67,7 +71,7 @@ class GetResumenEntrevistasAdminServiceTest {
         // Alumno 3: sin tutor y sin asignacion -> Sin tutor asignado
         Alumno a3 = Alumno.builder()
                 .id(3L).codigo("A003").nombre("Pedro").apellido("Alvarez")
-                .carrera("Redes").semestre("2025-1").grupo("C").tutorId(null).build();
+                .carrera("Redes").semestre("2024-1").grupo("C").tutorId(null).build();
 
         when(studentRepositoryPort.findAll()).thenReturn(List.of(a1, a2, a3));
 
@@ -86,7 +90,7 @@ class GetResumenEntrevistasAdminServiceTest {
                 .id(1L).tutorId(10L).tutorNombre("Carlos Ramirez").periodo("2024-1").especialidad("Software").grupo("A").build();
         when(assignmentRepositoryPort.findAll()).thenReturn(List.of(asg));
 
-        ResumenEntrevistasResponseDto response = service.execute("tutor");
+        ResumenEntrevistasResponseDto response = service.execute("tutor", "2024-1");
 
         assertNotNull(response);
         assertEquals("tutor", response.getAgruparPor());
@@ -117,16 +121,16 @@ class GetResumenEntrevistasAdminServiceTest {
 
     @Test
     void agruparPorCarreraOrdenAlfabeticoYContadores() {
-        Alumno a1 = Alumno.builder().id(1L).codigo("A001").nombre("Luis").apellido("Gonzales").carrera("Software").build();
-        Alumno a2 = Alumno.builder().id(2L).codigo("A002").nombre("Ana").apellido("Torres").carrera("Administracion").build();
-        Alumno a3 = Alumno.builder().id(3L).codigo("A003").nombre("Pedro").apellido("Alvarez").carrera("Software").build();
+        Alumno a1 = Alumno.builder().id(1L).codigo("A001").nombre("Luis").apellido("Gonzales").carrera("Software").semestre("2026-II").build();
+        Alumno a2 = Alumno.builder().id(2L).codigo("A002").nombre("Ana").apellido("Torres").carrera("Administracion").semestre("2026-II").build();
+        Alumno a3 = Alumno.builder().id(3L).codigo("A003").nombre("Pedro").apellido("Alvarez").carrera("Software").semestre("2026-II").build();
 
         when(studentRepositoryPort.findAll()).thenReturn(List.of(a1, a2, a3));
         when(entrevistaJpaRepository.findAllByOrderByFechaDesc()).thenReturn(Collections.emptyList());
         when(tutorRepositoryPort.findAll()).thenReturn(Collections.emptyList());
         when(assignmentRepositoryPort.findAll()).thenReturn(Collections.emptyList());
 
-        ResumenEntrevistasResponseDto response = service.execute("carrera");
+        ResumenEntrevistasResponseDto response = service.execute("carrera", "2026-II");
 
         assertEquals("carrera", response.getAgruparPor());
         assertEquals(2, response.getGrupos().size());
@@ -156,7 +160,7 @@ class GetResumenEntrevistasAdminServiceTest {
         when(assignmentRepositoryPort.findAll()).thenReturn(List.of(asg));
         when(jpaUsuarioRepository.findById(99L)).thenReturn(Optional.empty());
 
-        ResumenEntrevistasResponseDto response = service.execute("tutor");
+        ResumenEntrevistasResponseDto response = service.execute("tutor", "2026-1");
 
         assertEquals(1, response.getGrupos().size());
         assertEquals("Dominga Ross Chuquilllaki", response.getGrupos().get(0).getNombre());
@@ -179,7 +183,7 @@ class GetResumenEntrevistasAdminServiceTest {
         when(assignmentRepositoryPort.findAll()).thenReturn(List.of(asg));
         when(jpaUsuarioRepository.findById(99L)).thenReturn(Optional.empty());
 
-        ResumenEntrevistasResponseDto response = service.execute("tutor");
+        ResumenEntrevistasResponseDto response = service.execute("tutor", "2026-1");
 
         assertEquals(1, response.getGrupos().size());
         assertEquals("Tutor no registrado (id 99)", response.getGrupos().get(0).getNombre());
@@ -189,5 +193,67 @@ class GetResumenEntrevistasAdminServiceTest {
     void agruparPorInvalidoLanzaBadRequestException() {
         assertThrows(BadRequestException.class, () -> service.execute("otro"));
         assertThrows(BadRequestException.class, () -> service.execute("grupo"));
+    }
+
+    // ─── Tests de filtrado por periodo ──────────────────────────────────────────
+
+    @Test
+    void adminConPeriodo2024_1VeAlumnosDe2024yNoDeOtroPeriodo() {
+        // Carlos: semestre 2024-1 -> debe aparecer con filtro "2024-1"
+        Alumno carlos = Alumno.builder()
+                .id(5L).codigo("A005").nombre("Carlos").apellido("Duplicado Test")
+                .carrera("Software").semestre("2024-1").grupo("A").tutorId(null).build();
+        // Luis: semestre 2026-II -> NO debe aparecer con filtro "2024-1"
+        Alumno luis = Alumno.builder()
+                .id(6L).codigo("A006").nombre("Luis").apellido("Gonzales")
+                .carrera("Software").semestre("2026-II").grupo("B").tutorId(null).build();
+
+        when(studentRepositoryPort.findAll()).thenReturn(List.of(carlos, luis));
+        when(entrevistaJpaRepository.findAllByOrderByFechaDesc()).thenReturn(Collections.emptyList());
+        when(tutorRepositoryPort.findAll()).thenReturn(Collections.emptyList());
+        when(assignmentRepositoryPort.findAll()).thenReturn(Collections.emptyList());
+
+        // Admin filtra por "2024-1" (formato libre) -> normaliza a "2024-I"
+        ResumenEntrevistasResponseDto response = service.execute("carrera", "2024-1");
+
+        // Solo Carlos debe aparecer
+        long totalAlumnos = response.getGrupos().stream()
+                .mapToLong(GrupoEntrevistasDto::getTotalAlumnos).sum();
+        assertEquals(1, totalAlumnos, "Solo debe aparecer el alumno del periodo 2024-I");
+
+        boolean carlosPresente = response.getGrupos().stream()
+                .flatMap(g -> g.getAlumnos().stream())
+                .anyMatch(a -> a.getId().equals(5L));
+        assertTrue(carlosPresente, "Carlos (2024-1) debe aparecer al filtrar por 2024-1");
+
+        boolean luisPresente = response.getGrupos().stream()
+                .flatMap(g -> g.getAlumnos().stream())
+                .anyMatch(a -> a.getId().equals(6L));
+        assertFalse(luisPresente, "Luis (2026-II) NO debe aparecer al filtrar por 2024-1");
+    }
+
+    @Test
+    void filtrosPeriodoEquivalentesAceptanDistintosFormatos() {
+        // Alumno con semestre "2026-II"
+        Alumno alumno = Alumno.builder()
+                .id(7L).codigo("A007").nombre("Pedro").apellido("Flores")
+                .carrera("Redes").semestre("2026-II").grupo("C").tutorId(null).build();
+
+        when(studentRepositoryPort.findAll()).thenReturn(List.of(alumno));
+        when(entrevistaJpaRepository.findAllByOrderByFechaDesc()).thenReturn(Collections.emptyList());
+        when(tutorRepositoryPort.findAll()).thenReturn(Collections.emptyList());
+        when(assignmentRepositoryPort.findAll()).thenReturn(Collections.emptyList());
+
+        // "2026-2", "2026-II", "2026-02" deben devolver el mismo resultado
+        for (String formato : List.of("2026-2", "2026-II", "2026-02")) {
+            ResumenEntrevistasResponseDto response = service.execute("carrera", formato);
+            long total = response.getGrupos().stream().mapToLong(GrupoEntrevistasDto::getTotalAlumnos).sum();
+            assertEquals(1, total, "Formato '" + formato + "' debe encontrar al alumno de 2026-II");
+        }
+
+        // "2026-1" (periodo I) NO debe encontrarlo
+        ResumenEntrevistasResponseDto responseI = service.execute("carrera", "2026-1");
+        long totalI = responseI.getGrupos().stream().mapToLong(GrupoEntrevistasDto::getTotalAlumnos).sum();
+        assertEquals(0, totalI, "2026-I no debe encontrar al alumno de 2026-II");
     }
 }

@@ -6,17 +6,19 @@ import api from '../../api/axiosInstance';
 // Registramos los componentes necesarios de Chart.js
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend, ArcElement);
 
-const GraficosDashboard = () => {
+const GraficosDashboard = ({ periodo }) => {
   const [porTutor, setPorTutor] = useState([]);
   const [alumnosRiesgo, setAlumnosRiesgo] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const cargar = async () => {
+      setLoading(true);
       try {
+        const params = periodo ? `?periodo=${encodeURIComponent(periodo)}` : '';
         const [resPorTutor, resRiesgo] = await Promise.all([
-          api.get('/api/v1/admin/estadisticas/por-tutor'),
-          api.get('/api/v1/admin/estadisticas/alumnos-riesgo'),
+          api.get(`/api/v1/admin/estadisticas/por-tutor${params}`),
+          api.get(`/api/v1/admin/estadisticas/alumnos-riesgo${params}`),
         ]);
         setPorTutor(resPorTutor.data || []);
         setAlumnosRiesgo(resRiesgo.data || []);
@@ -27,7 +29,7 @@ const GraficosDashboard = () => {
       }
     };
     cargar();
-  }, []);
+  }, [periodo]);
 
   const dataBar = {
     labels: porTutor.map((t) => t.tutorNombre),
@@ -75,7 +77,9 @@ const GraficosDashboard = () => {
       <div style={{ backgroundColor: 'var(--color-white)', padding: '20px', borderRadius: '10px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)', border: '1px solid var(--color-border)' }}>
         <h3 style={{ color: 'var(--color-primary)', marginBottom: '16px', textTransform: 'uppercase', fontSize: '14px' }}>Entrevistas por Tutor</h3>
         {porTutor.length === 0 ? (
-          <p style={{ color: 'var(--color-text-light)', fontSize: '13px' }}>Aún no hay entrevistas registradas.</p>
+          <p style={{ color: 'var(--color-text-light)', fontSize: '13px' }}>
+            Sin datos para el periodo {periodo || '—'}.
+          </p>
         ) : (
           <Bar data={dataBar} options={optionsBar} />
         )}
@@ -83,7 +87,9 @@ const GraficosDashboard = () => {
       <div style={{ backgroundColor: 'var(--color-white)', padding: '20px', borderRadius: '10px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)', border: '1px solid var(--color-border)' }}>
         <h3 style={{ color: 'var(--color-primary)', marginBottom: '16px', textTransform: 'uppercase', fontSize: '14px' }}>Alumnos por Nivel de Riesgo</h3>
         {alumnosRiesgo.length === 0 ? (
-          <p style={{ color: 'var(--color-text-light)', fontSize: '13px' }}>Aún no hay evaluaciones registradas.</p>
+          <p style={{ color: 'var(--color-text-light)', fontSize: '13px' }}>
+            Sin datos para el periodo {periodo || '—'}.
+          </p>
         ) : (
           <Pie data={dataPie} options={optionsPie} />
         )}

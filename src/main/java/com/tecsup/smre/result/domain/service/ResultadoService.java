@@ -4,7 +4,7 @@ import com.tecsup.smre.auth.domain.model.Role;
 import com.tecsup.smre.auth.domain.model.Usuario;
 import com.tecsup.smre.career.domain.service.CarreraService;
 import com.tecsup.smre.exception.ResourceNotFoundException;
-import com.tecsup.smre.exception.UnauthorizedException;
+import org.springframework.security.access.AccessDeniedException;
 import com.tecsup.smre.interview.domain.model.Entrevista;
 import com.tecsup.smre.result.application.dto.response.ResultadoResponseDto;
 import com.tecsup.smre.result.domain.port.in.ExportarHistorialAlumnoUseCase;
@@ -90,7 +90,7 @@ public class ResultadoService implements
     @Override
     public byte[] exportar(Long entrevistaId, Usuario solicitante) {
         if (solicitante == null || (solicitante.getRol() != Role.ADMIN && solicitante.getRol() != Role.ADMIN_TUTOR)) {
-            throw new UnauthorizedException("No tienes permiso para exportar el resultado de la entrevista");
+            throw new AccessDeniedException("No tienes permiso para exportar el resultado de la entrevista");
         }
         ResultadoResponseDto resultado = getResultado(entrevistaId, solicitante);
 
@@ -184,7 +184,7 @@ public class ResultadoService implements
     @Override
     public byte[] exportarHistorialAlumno(Long alumnoId, Usuario solicitante) {
         if (solicitante == null || (solicitante.getRol() != Role.ADMIN && solicitante.getRol() != Role.ADMIN_TUTOR && solicitante.getRol() != Role.TUTOR)) {
-            throw new UnauthorizedException("No tienes permiso para exportar el historial de entrevistas");
+            throw new AccessDeniedException("No tienes permiso para exportar el historial de entrevistas");
         }
 
         Alumno alumno = studentRepositoryPort.findById(alumnoId)
@@ -437,7 +437,7 @@ public class ResultadoService implements
                 && entrevista.getTutorId().equals(solicitante.getId().toString());
 
         if (!esAdmin && !esTutorAsignado) {
-            throw new UnauthorizedException(
+            throw new AccessDeniedException(
                     "No tienes permiso para ver esta entrevista");
         }
     }

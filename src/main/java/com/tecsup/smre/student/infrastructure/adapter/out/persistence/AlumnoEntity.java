@@ -45,6 +45,12 @@ public class AlumnoEntity {
     @Column(name = "tutor_id")
     private Long tutorId;
 
+    @Column(name = "carrera_real")
+    private String carreraReal;
+
+    @Column(name = "carrera_tutoria")
+    private String carreraTutoria;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 30)
     @Builder.Default

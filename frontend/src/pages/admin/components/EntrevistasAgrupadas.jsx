@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import api from '../../../api/axiosInstance'
 import { useDarkMode } from '../../../context/DarkModeContext'
+import { getPeriodoActual, normalizarPeriodo } from '../../../utils/periodoHelper'
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -158,12 +159,17 @@ export default function EntrevistasAgrupadas() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busqueda, setBusqueda] = useState('')
+  const [periodoInput, setPeriodoInput] = useState(getPeriodoActual())
+  const [periodoFiltro, setPeriodoFiltro] = useState(getPeriodoActual())
 
-  const cargar = useCallback(async (param) => {
+  const cargar = useCallback(async (param, periodo) => {
     try {
       setLoading(true)
       setError('')
-      const res = await api.get(`/api/v1/admin/entrevistas/resumen?agruparPor=${param}`)
+      const periodoNorm = normalizarPeriodo(periodo) || getPeriodoActual()
+      const res = await api.get(
+        `/api/v1/admin/entrevistas/resumen?agruparPor=${param}&periodo=${encodeURIComponent(periodoNorm)}`
+      )
       setDatos(res.data.data || res.data)
     } catch (err) {
       console.error(err)
@@ -177,11 +183,23 @@ export default function EntrevistasAgrupadas() {
     }
   }, [])
 
-  useEffect(() => { cargar(agruparPor) }, [agruparPor, cargar])
+  useEffect(() => { cargar(agruparPor, periodoFiltro) }, [agruparPor, periodoFiltro, cargar])
 
   const handleAgrupar = (valor) => {
     setAgruparPor(valor)
     setBusqueda('')
+  }
+
+  const handlePeriodoBlur = () => {
+    const norm = normalizarPeriodo(periodoInput)
+    if (norm) {
+      setPeriodoInput(norm)
+      setPeriodoFiltro(norm)
+    }
+  }
+
+  const handlePeriodoKeyDown = (e) => {
+    if (e.key === 'Enter') handlePeriodoBlur()
   }
 
   return (
@@ -210,6 +228,28 @@ export default function EntrevistasAgrupadas() {
               {opt === 'tutor' ? 'Por Tutor' : 'Por Carrera'}
             </button>
           ))}
+        </div>
+
+        {/* Selector de periodo */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <label style={{ fontSize: '12px', fontWeight: '700', color: darkMode ? '#94a3b8' : '#64748b', whiteSpace: 'nowrap' }}>
+            Periodo:
+          </label>
+          <input
+            type="text"
+            placeholder="ej. 2026-II"
+            value={periodoInput}
+            onChange={e => setPeriodoInput(e.target.value)}
+            onBlur={handlePeriodoBlur}
+            onKeyDown={handlePeriodoKeyDown}
+            style={{
+              padding: '8px 10px', borderRadius: '8px', fontSize: '13px', width: '100px',
+              border: `1px solid ${darkMode ? '#334155' : '#cbd5e1'}`,
+              backgroundColor: darkMode ? '#0f172a' : '#ffffff',
+              color: darkMode ? '#ffffff' : '#0f172a',
+              outline: 'none'
+            }}
+          />
         </div>
 
         {/* Buscador interno */}

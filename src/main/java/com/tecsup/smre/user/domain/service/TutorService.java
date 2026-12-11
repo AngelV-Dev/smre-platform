@@ -17,6 +17,10 @@ import com.tecsup.smre.auth.domain.service.RoleAssignmentService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.tecsup.smre.auth.domain.port.out.EmailMatriculadoRepositoryPort;
+import com.tecsup.smre.auth.domain.model.EmailMatriculado;
+import java.text.Normalizer;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,29 +34,56 @@ public class TutorService implements TutorUseCase {
     private final PasswordEncoderPort passwordEncoderPort;
     private final UsuarioRepositoryPort usuarioRepositoryPort;
     private final RoleAssignmentService roleAssignmentService;
+    private final EmailMatriculadoRepositoryPort emailMatriculadoRepositoryPort;
 
     public TutorService(TutorRepositoryPort tutorRepositoryPort,
                         PasswordEncoderPort passwordEncoderPort,
                         UsuarioRepositoryPort usuarioRepositoryPort,
                         RoleAssignmentService roleAssignmentService) {
+        this(tutorRepositoryPort, passwordEncoderPort, usuarioRepositoryPort, roleAssignmentService, null);
+    }
+
+    public TutorService(TutorRepositoryPort tutorRepositoryPort,
+                        PasswordEncoderPort passwordEncoderPort,
+                        UsuarioRepositoryPort usuarioRepositoryPort,
+                        RoleAssignmentService roleAssignmentService,
+                        EmailMatriculadoRepositoryPort emailMatriculadoRepositoryPort) {
         this.tutorRepositoryPort = tutorRepositoryPort;
         this.passwordEncoderPort = passwordEncoderPort;
         this.usuarioRepositoryPort = usuarioRepositoryPort;
         this.roleAssignmentService = roleAssignmentService;
+        this.emailMatriculadoRepositoryPort = emailMatriculadoRepositoryPort;
     }
 
     @Override
     public TutorResponse crear(TutorRequest request) {
-        if (tutorRepositoryPort.existsByEmail(request.getEmail())) {
-            throw new BadRequestException("Ya existe un tutor con el correo: " + request.getEmail());
+        String email = request.getEmail();
+        if (email == null || email.isBlank()) {
+            throw new BadRequestException("El correo institucional es obligatorio.");
+        }
+        email = email.trim().toLowerCase();
+
+        if (!email.endsWith("@tecsup.edu.pe")) {
+            throw new BadRequestException("Solo se permiten correos institucionales de Tecsup (@tecsup.edu.pe)");
         }
 
-        String passwordEncriptado = passwordEncoderPort.encode(request.getPassword());
+        if (emailMatriculadoRepositoryPort != null && !emailMatriculadoRepositoryPort.existsByEmail(email)) {
+            throw new BadRequestException("El correo " + email + " no está matriculado. Primero debe matricularlo en Matrícula de Correos.");
+        }
+
+        if (tutorRepositoryPort.existsByEmail(email) || usuarioRepositoryPort.findByEmail(email).isPresent()) {
+            throw new BadRequestException("Ya existe un perfil registrado con el correo: " + email);
+        }
+
+        String rawPassword = (request.getPassword() != null && !request.getPassword().isBlank())
+                ? request.getPassword()
+                : "Tutor123*";
+        String passwordEncriptado = passwordEncoderPort.encode(rawPassword);
         Role rol = request.getRol() != null ? request.getRol() : Role.TUTOR;
 
         usuarioRepositoryPort.save(Usuario.builder()
                 .nombre(request.getNombre() + " " + request.getApellido())
-                .email(request.getEmail())
+                .email(email)
                 .password(passwordEncriptado)
                 .rol(rol)
                 .activo(true)
@@ -61,7 +92,7 @@ public class TutorService implements TutorUseCase {
         Tutor tutor = Tutor.builder()
                 .nombre(request.getNombre())
                 .apellido(request.getApellido())
-                .email(request.getEmail())
+                .email(email)
                 .password(passwordEncriptado)
                 .telefono(request.getTelefono())
                 .rol(rol)
@@ -69,6 +100,13 @@ public class TutorService implements TutorUseCase {
                 .build();
 
         return toResponse(tutorRepositoryPort.save(tutor));
+    }
+
+    private String normalizarParaEmail(String texto) {
+        if (texto == null) return "";
+        String clean = texto.trim().toLowerCase();
+        String nfdNormalized = Normalizer.normalize(clean, Normalizer.Form.NFD);
+        return nfdNormalized.replaceAll("[^a-z0-9]", "");
     }
 
     @Override

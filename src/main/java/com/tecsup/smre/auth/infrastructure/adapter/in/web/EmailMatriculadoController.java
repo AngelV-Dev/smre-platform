@@ -3,8 +3,10 @@ package com.tecsup.smre.auth.infrastructure.adapter.in.web;
 import com.tecsup.smre.auth.application.dto.request.EmailMatriculadoRequest;
 import com.tecsup.smre.auth.domain.model.EmailMatriculado;
 import com.tecsup.smre.auth.domain.port.out.EmailMatriculadoRepositoryPort;
+import com.tecsup.smre.auth.domain.port.out.UsuarioRepositoryPort;
 import com.tecsup.smre.common.dto.ApiResponse;
 import com.tecsup.smre.exception.BadRequestException;
+import com.tecsup.smre.user.domain.port.out.TutorRepositoryPort;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -20,15 +22,36 @@ import java.util.List;
 public class EmailMatriculadoController {
 
     private final EmailMatriculadoRepositoryPort emailMatriculadoRepositoryPort;
+    private final UsuarioRepositoryPort usuarioRepositoryPort;
+    private final TutorRepositoryPort tutorRepositoryPort;
 
-    public EmailMatriculadoController(EmailMatriculadoRepositoryPort emailMatriculadoRepositoryPort) {
+    public EmailMatriculadoController(EmailMatriculadoRepositoryPort emailMatriculadoRepositoryPort,
+                                      UsuarioRepositoryPort usuarioRepositoryPort,
+                                      TutorRepositoryPort tutorRepositoryPort) {
         this.emailMatriculadoRepositoryPort = emailMatriculadoRepositoryPort;
+        this.usuarioRepositoryPort = usuarioRepositoryPort;
+        this.tutorRepositoryPort = tutorRepositoryPort;
     }
 
     @GetMapping
     public ResponseEntity<ApiResponse<List<EmailMatriculado>>> listar() {
         List<EmailMatriculado> emails = emailMatriculadoRepositoryPort.findAll();
         return ResponseEntity.ok(ApiResponse.success(emails, "Correos matriculados obtenidos correctamente"));
+    }
+
+    @GetMapping("/disponibles")
+    public ResponseEntity<ApiResponse<List<String>>> listarDisponibles() {
+        List<EmailMatriculado> todos = emailMatriculadoRepositoryPort.findAll();
+        List<String> disponibles = todos.stream()
+                .map(EmailMatriculado::getEmail)
+                .filter(e -> e != null && !e.isBlank())
+                .map(String::trim)
+                .map(String::toLowerCase)
+                .filter(e -> !tutorRepositoryPort.existsByEmail(e) && usuarioRepositoryPort.findByEmail(e).isEmpty())
+                .distinct()
+                .sorted()
+                .toList();
+        return ResponseEntity.ok(ApiResponse.success(disponibles, "Correos matriculados disponibles obtenidos correctamente"));
     }
 
     @PostMapping

@@ -193,4 +193,54 @@ public class StudentSuspensionIntegrationTest {
         assertEquals("VI", pedroNormal.getSemestre());
         assertEquals(1, entrevistaJpaRepository.findByAlumnoId(pedroNormal.getId().toString()).size(), "Historial intacto");
     }
+
+    @Test
+    @WithMockUser(username = "admin@tecsup.edu.pe", roles = {"ADMIN"})
+    void cargaMasivaEnMismoCicloConservaCarrerasDeAlumnoEspecial() throws Exception {
+        // 1. Cargar CSV Inicial con alumno en Ciclo V
+        String csv = "codigo,nombre,apellido,email,carrera,semestre,grupo\n"
+                + "ESP_MARIO,Mario,Vargas,mario@tecsup.edu.pe,Mecanica,V,A\n";
+
+        MockMultipartFile file1 = new MockMultipartFile(
+                "file", "ciclo5.csv", "text/csv", csv.getBytes(StandardCharsets.UTF_8));
+
+        mockMvc.perform(multipart("/api/admin/csv").file(file1))
+                .andExpect(status().isOk());
+
+        AlumnoEntity mario = jpaAlumnoRepository.findByCodigo("ESP_MARIO").orElseThrow();
+
+        // 2. Asignar a Mario como Alumno Especial usando el nuevo endpoint (carreraReal=Mecanica, carreraTutoria=Software)
+        String jsonEspecial = """
+                {
+                    "carreraReal": "Mecanica",
+                    "carreraTutoria": "Diseño y Desarrollo de Software"
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/students/" + mario.getId() + "/asignar-especial")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonEspecial))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.carreraReal").value("Mecanica"))
+                .andExpect(jsonPath("$.data.carreraTutoria").value("Diseño y Desarrollo de Software"))
+                .andExpect(jsonPath("$.data.estado").value("ACTIVO"));
+
+        // 3. Volver a subir CSV dentro del MISMO ciclo V (por ejemplo, con actualización de datos)
+        String csvMismoCiclo = "codigo,nombre,apellido,email,carrera,semestre,grupo\n"
+                + "ESP_MARIO,Mario Alberto,Vargas,mario@tecsup.edu.pe,Mecanica,V,A\n";
+
+        MockMultipartFile fileMismoCiclo = new MockMultipartFile(
+                "file", "ciclo5_actualizado.csv", "text/csv", csvMismoCiclo.getBytes(StandardCharsets.UTF_8));
+
+        mockMvc.perform(multipart("/api/admin/csv").file(fileMismoCiclo))
+                .andExpect(status().isOk());
+
+        // 4. Verificar que dentro del mismo ciclo NO se borraron carreraReal ni carreraTutoria
+        AlumnoEntity marioActualizado = jpaAlumnoRepository.findByCodigo("ESP_MARIO").orElseThrow();
+        assertEquals("Mario Alberto", marioActualizado.getNombre());
+        assertEquals("Mecanica", marioActualizado.getCarreraReal(), "NO debe borrar carreraReal dentro del mismo ciclo");
+        assertEquals("Diseño y Desarrollo de Software", marioActualizado.getCarreraTutoria(), "NO debe borrar carreraTutoria dentro del mismo ciclo");
+        assertEquals("Diseño y Desarrollo de Software", marioActualizado.getCarrera(), "Conserva su carrera de tutoría activa");
+        assertEquals(EstadoAlumno.ACTIVO, marioActualizado.getEstado());
+    }
 }

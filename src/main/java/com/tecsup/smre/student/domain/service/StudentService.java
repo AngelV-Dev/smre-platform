@@ -203,6 +203,53 @@ public class StudentService implements ManageStudentUseCase {
     }
 
     @Override
+    public StudentResponse asignarAlumnoEspecial(Long id, com.tecsup.smre.student.application.dto.request.AsignarAlumnoEspecialRequest request, Usuario solicitante) {
+        Alumno alumno = studentRepositoryPort.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("No se encontró el alumno con id: " + id));
+
+        String carreraAnterior = alumno.getCarrera();
+        String cReal = request.getCarreraReal().trim();
+        String cTutoria = request.getCarreraTutoria().trim();
+
+        alumno.setCarreraReal(cReal);
+        alumno.setCarreraTutoria(cTutoria);
+        // La carrera activa del alumno para emparejar con asignaciones/tutores es carreraTutoria
+        alumno.setCarrera(cTutoria);
+        alumno.setEstado(EstadoAlumno.ACTIVO);
+
+        Alumno guardado = studentRepositoryPort.save(alumno);
+
+        // Registrar en historial de carreras del alumno
+        if (carreraHistorialRepository != null) {
+            carreraHistorialRepository.save(AlumnoCarreraHistorialEntity.builder()
+                    .alumnoId(guardado.getId())
+                    .carrera(cTutoria)
+                    .carreraAnterior(carreraAnterior)
+                    .ciclo(guardado.getSemestre())
+                    .fechaRegistro(LocalDateTime.now())
+                    .motivo("Asignado como Alumno Especial (Carrera origen: " + cReal + ", Tutorías con: " + cTutoria + ")")
+                    .build());
+        }
+
+        // Registrar en AlumnoAuditLog
+        if (auditLogRepository != null) {
+            String autorEmail = (solicitante != null && solicitante.getEmail() != null) ? solicitante.getEmail() : "admin@tecsup.edu.pe";
+            String autorNombre = (solicitante != null && solicitante.getNombre() != null) ? solicitante.getNombre() : "Administrador";
+            String detalle = "Asignado como Alumno Especial. Carrera real: '" + cReal + "', Carrera tutorías: '" + cTutoria + "'. Reactivado a ACTIVO.";
+
+            auditLogRepository.save(AlumnoAuditLogEntity.builder()
+                    .alumnoId(guardado.getId())
+                    .modificadoPorEmail(autorEmail)
+                    .modificadoPorNombre(autorNombre)
+                    .fechaModificacion(LocalDateTime.now())
+                    .detalleCambios(detalle)
+                    .build());
+        }
+
+        return toResponse(guardado);
+    }
+
+    @Override
     public StudentResponse create(StudentRequest request) {
         Optional<Alumno> existenteOpt = studentRepositoryPort.findByCodigo(request.getCodigo());
         if (existenteOpt.isPresent()) {
@@ -426,14 +473,15 @@ public class StudentService implements ManageStudentUseCase {
         if (alumno == null) return false;
         boolean grupoEspecial = alumno.getGrupo() != null && alumno.getGrupo().equalsIgnoreCase("Especial");
         boolean tieneTutor = alumno.getTutorId() != null;
-        return grupoEspecial || tieneTutor;
+        boolean tieneCarreraTutoria = alumno.getCarreraTutoria() != null && !alumno.getCarreraTutoria().trim().isEmpty();
+        return grupoEspecial || tieneTutor || tieneCarreraTutoria;
     }
 
     private boolean tieneAsignacionVigente(Alumno alumno, Set<String> semestresEnCsv) {
         if (alumno == null || alumno.getSemestre() == null || semestresEnCsv == null || semestresEnCsv.isEmpty()) {
             return false;
         }
-        if (alumno.getTutorId() == null) {
+        if (alumno.getTutorId() == null && alumno.getCarreraTutoria() == null) {
             return false;
         }
         String semAlumno = alumno.getSemestre().trim();
@@ -522,6 +570,8 @@ public class StudentService implements ManageStudentUseCase {
                 .tutorId(tutorId)
                 .tutorNombre(tutorNombre)
                 .nivelRiesgo(nivelRiesgo)
+                .carreraReal(alumno.getCarreraReal())
+                .carreraTutoria(alumno.getCarreraTutoria())
                 .estado(alumno.getEstado() != null ? alumno.getEstado() : EstadoAlumno.ACTIVO)
                 .build();
     }

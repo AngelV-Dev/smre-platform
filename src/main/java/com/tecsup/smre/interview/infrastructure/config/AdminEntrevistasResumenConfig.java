@@ -2,6 +2,7 @@ package com.tecsup.smre.interview.infrastructure.config;
 
 import com.tecsup.smre.assignment.domain.port.out.AssignmentRepositoryPort;
 import com.tecsup.smre.auth.infrastructure.adapter.out.persistence.JpaUsuarioRepository;
+import com.tecsup.smre.common.service.PeriodoAcademicoService;
 import com.tecsup.smre.interview.application.port.in.GetResumenEntrevistasAdminUseCase;
 import com.tecsup.smre.interview.application.service.GetResumenEntrevistasAdminService;
 import com.tecsup.smre.interview.infrastructure.adapter.out.EntrevistaJpaRepository;
@@ -19,13 +20,15 @@ public class AdminEntrevistasResumenConfig {
             EntrevistaJpaRepository entrevistaJpaRepository,
             AssignmentRepositoryPort assignmentRepositoryPort,
             TutorRepositoryPort tutorRepositoryPort,
-            JpaUsuarioRepository jpaUsuarioRepository) {
+            JpaUsuarioRepository jpaUsuarioRepository,
+            PeriodoAcademicoService periodoAcademicoService) {
 
         return new GetResumenEntrevistasAdminService(
                 studentRepositoryPort,
                 entrevistaJpaRepository,
                 assignmentRepositoryPort,
                 tutorRepositoryPort,
-                jpaUsuarioRepository);
+                jpaUsuarioRepository,
+                periodoAcademicoService);
     }
 }

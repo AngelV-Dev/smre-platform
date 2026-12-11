@@ -19,10 +19,9 @@ public class TutorRequest {
     private String apellido;
 
     @NotBlank(message = "El correo es obligatorio")
-    @Email(message = "El formato de correo es inválido")
+    @Email(message = "El correo debe tener un formato válido")
     private String email;
 
-    @NotBlank(message = "La contraseña es obligatoria")
     private String password;
 
     @NotBlank(message = "El teléfono es obligatorio")

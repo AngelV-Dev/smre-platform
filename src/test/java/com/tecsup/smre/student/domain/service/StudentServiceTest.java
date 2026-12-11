@@ -97,4 +97,60 @@ class StudentServiceTest {
         assertTrue(audit.getDetalleCambios().contains("Carlos Alberto"));
         assertTrue(audit.getDetalleCambios().contains("Redes y Comunicaciones"));
     }
+
+    @Test
+    void asignarAlumnoEspecialRegistraAuditoriaHistorialYReactiva() {
+        Alumno suspendido = Alumno.builder()
+                .id(2L)
+                .codigo("2024099")
+                .nombre("Pedro")
+                .apellido("Gomez")
+                .email("pedro@tecsup.edu.pe")
+                .carrera("Mecanica")
+                .semestre("Ciclo 4")
+                .grupo("A")
+                .edad(21)
+                .estado(EstadoAlumno.SUSPENDIDO)
+                .build();
+
+        when(studentRepositoryPort.findById(2L)).thenReturn(Optional.of(suspendido));
+        when(studentRepositoryPort.save(any(Alumno.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Usuario admin = Usuario.builder()
+                .id(99L)
+                .nombre("Admin Principal")
+                .email("admin@tecsup.edu.pe")
+                .rol(Role.ADMIN)
+                .build();
+
+        com.tecsup.smre.student.application.dto.request.AsignarAlumnoEspecialRequest req =
+                new com.tecsup.smre.student.application.dto.request.AsignarAlumnoEspecialRequest("Mecanica", "Diseño y Desarrollo de Software");
+
+        StudentResponse res = studentService.asignarAlumnoEspecial(2L, req, admin);
+
+        // Validar reactivación a ACTIVO y campos
+        assertEquals(EstadoAlumno.ACTIVO, res.getEstado());
+        assertEquals("Mecanica", res.getCarreraReal());
+        assertEquals("Diseño y Desarrollo de Software", res.getCarreraTutoria());
+        assertEquals("Diseño y Desarrollo de Software", res.getCarrera());
+
+        // Validar historial de carreras
+        ArgumentCaptor<AlumnoCarreraHistorialEntity> carreraCaptor = ArgumentCaptor.forClass(AlumnoCarreraHistorialEntity.class);
+        verify(carreraHistorialRepository).save(carreraCaptor.capture());
+        AlumnoCarreraHistorialEntity hist = carreraCaptor.getValue();
+        assertEquals(2L, hist.getAlumnoId());
+        assertEquals("Mecanica", hist.getCarreraAnterior());
+        assertEquals("Diseño y Desarrollo de Software", hist.getCarrera());
+        assertTrue(hist.getMotivo().contains("Alumno Especial"));
+
+        // Validar auditoría
+        ArgumentCaptor<AlumnoAuditLogEntity> auditCaptor = ArgumentCaptor.forClass(AlumnoAuditLogEntity.class);
+        verify(auditLogRepository).save(auditCaptor.capture());
+        AlumnoAuditLogEntity audit = auditCaptor.getValue();
+        assertEquals(2L, audit.getAlumnoId());
+        assertEquals("admin@tecsup.edu.pe", audit.getModificadoPorEmail());
+        assertTrue(audit.getDetalleCambios().contains("Alumno Especial"));
+        assertTrue(audit.getDetalleCambios().contains("Mecanica"));
+        assertTrue(audit.getDetalleCambios().contains("Diseño y Desarrollo de Software"));
+    }
 }

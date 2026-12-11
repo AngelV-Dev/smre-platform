@@ -26,23 +26,30 @@ public class DataInitializer implements CommandLineRunner {
     private final PasswordEncoderPort passwordEncoderPort;
     private final EmailMatriculadoRepositoryPort emailMatriculadoRepositoryPort;
     private final CarreraService carreraService;
+    private final com.tecsup.smre.common.service.PeriodoAcademicoService periodoAcademicoService;
 
     public DataInitializer(UsuarioRepositoryPort usuarioRepositoryPort,
                            TutorRepositoryPort tutorRepositoryPort,
                            StudentRepositoryPort studentRepositoryPort,
                            PasswordEncoderPort passwordEncoderPort,
                            EmailMatriculadoRepositoryPort emailMatriculadoRepositoryPort,
-                           CarreraService carreraService) {
+                           CarreraService carreraService,
+                           @org.springframework.beans.factory.annotation.Autowired(required = false) com.tecsup.smre.common.service.PeriodoAcademicoService periodoAcademicoService) {
         this.usuarioRepositoryPort = usuarioRepositoryPort;
         this.tutorRepositoryPort = tutorRepositoryPort;
         this.studentRepositoryPort = studentRepositoryPort;
         this.passwordEncoderPort = passwordEncoderPort;
         this.emailMatriculadoRepositoryPort = emailMatriculadoRepositoryPort;
         this.carreraService = carreraService;
+        this.periodoAcademicoService = periodoAcademicoService;
     }
 
     @Override
     public void run(String... args) throws Exception {
+        if (periodoAcademicoService != null) {
+            periodoAcademicoService.getPeriodoActivo(); // Inicializa 2026-II si no existe
+        }
+
         String passAdmin = passwordEncoderPort.encode("admin123");
         String passTutor = passwordEncoderPort.encode("tutor123");
 
@@ -147,6 +154,10 @@ public class DataInitializer implements CommandLineRunner {
     }
 
     private void inicializarCarreras() {
+        if (!carreraService.listarCarreras().isEmpty()) {
+            return;
+        }
+
         List<String> carreras6Ciclos = List.of(
                 "Diseño y Desarrollo de Software",
                 "Administración de Redes y Comunicaciones",
@@ -158,11 +169,11 @@ public class DataInitializer implements CommandLineRunner {
                 "Operación de Plantas de Procesamiento de Minerales",
                 "Operaciones Mineras",
                 "Mecatrónica Industrial",
-                "Topografía y Geomática",
                 "Redes y Comunicaciones"
         );
 
         List<String> carreras4Ciclos = List.of(
+                "Topografía y Geomática",
                 "Marketing Digital Analítico",
                 "Gestión de Seguridad y Salud en el Trabajo"
         );

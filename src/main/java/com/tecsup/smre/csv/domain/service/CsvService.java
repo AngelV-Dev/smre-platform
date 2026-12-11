@@ -157,13 +157,28 @@ public class CsvService implements CargaCsvUseCase, DescargarPlantillaCsvUseCase
                     alumno.setNombre(nombre);
                     alumno.setApellido(apellido);
                     alumno.setEmail(email);
-                    alumno.setCarrera(carrera);
-                    alumno.setSemestre(semestre);
-                    alumno.setGrupo(grupo);
+
+                    boolean mismoCiclo = alumno.getSemestre() != null && coincideCiclo(alumno.getSemestre(), semestre);
+                    boolean eraEspecial = alumno.getCarreraTutoria() != null || "Especial".equalsIgnoreCase(alumno.getGrupo());
+
+                    if (eraEspecial && mismoCiclo) {
+                        // Dentro del mismo ciclo: NO borrar ni sobrescribir carrera_real ni carrera_tutoria
+                        // Mantiene su asignación especial
+                        if (alumno.getCarreraTutoria() != null) {
+                            alumno.setCarrera(alumno.getCarreraTutoria());
+                        }
+                    } else {
+                        // Ciclo nuevo o alumno normal: actualiza carrera desde CSV y limpia condición especial
+                        alumno.setCarrera(carrera);
+                        alumno.setSemestre(semestre);
+                        alumno.setGrupo(grupo);
+                        alumno.setCarreraReal(null);
+                        alumno.setCarreraTutoria(null);
+                        alumno.setTutorId(null);
+                    }
+
                     // Reactivación automática si estaba suspendido
                     alumno.setEstado(EstadoAlumno.ACTIVO);
-                    // Si retoma la tutoría regular de su carrera mediante el CSV
-                    alumno.setTutorId(null);
                     actualizadosCount++;
                 } else {
                     if (!permitirNuevos) {
@@ -285,14 +300,15 @@ public class CsvService implements CargaCsvUseCase, DescargarPlantillaCsvUseCase
         if (alumno == null) return false;
         boolean grupoEspecial = alumno.getGrupo() != null && alumno.getGrupo().equalsIgnoreCase("Especial");
         boolean tieneTutor = alumno.getTutorId() != null;
-        return grupoEspecial || tieneTutor;
+        boolean tieneCarreraTutoria = alumno.getCarreraTutoria() != null && !alumno.getCarreraTutoria().trim().isEmpty();
+        return grupoEspecial || tieneTutor || tieneCarreraTutoria;
     }
 
     private boolean tieneAsignacionVigente(Alumno alumno, Set<String> semestresEnCsv) {
         if (alumno == null || alumno.getSemestre() == null || semestresEnCsv == null || semestresEnCsv.isEmpty()) {
             return false;
         }
-        if (alumno.getTutorId() == null) {
+        if (alumno.getTutorId() == null && alumno.getCarreraTutoria() == null) {
             return false;
         }
         String semAlumno = alumno.getSemestre().trim();

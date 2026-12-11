@@ -1,9 +1,10 @@
 package com.tecsup.smre.interview.application.service;
 
-import com.tecsup.smre.assignment.domain.port.out.AssignmentRepositoryPort;
 import com.tecsup.smre.assignment.domain.model.Assignment;
+import com.tecsup.smre.assignment.domain.port.out.AssignmentRepositoryPort;
 import com.tecsup.smre.auth.infrastructure.adapter.out.persistence.JpaUsuarioRepository;
 import com.tecsup.smre.auth.infrastructure.adapter.out.persistence.UsuarioEntity;
+import com.tecsup.smre.common.service.PeriodoAcademicoService;
 import com.tecsup.smre.exception.BadRequestException;
 import com.tecsup.smre.interview.application.dto.response.AlumnoResumenDto;
 import com.tecsup.smre.interview.application.dto.response.GrupoEntrevistasDto;
@@ -19,17 +20,6 @@ import com.tecsup.smre.user.domain.model.Tutor;
 import java.util.*;
 import java.util.stream.Collectors;
 
-/**
- * Calcula el resumen de entrevistas agrupado por tutor o por carrera
- * para la vista del admin, evitando consultas N+1.
- *
- * Reglas de resolución de tutor (en orden de prioridad):
- *  1. Si alumno.tutorId != null → busca en tutores; si no existe → "Tutor no registrado (id X)"
- *  2. Sino → busca en asignaciones por (carrera/semestre/grupo) → tutor de esa asignación.
- *     Si el tutor de la asignación ya no existe en tutores, usa asignacion.tutorNombre o
- *     "Tutor no registrado (id X)".
- *  3. Sino → "Sin tutor asignado"  (siempre al final)
- */
 public class GetResumenEntrevistasAdminService implements GetResumenEntrevistasAdminUseCase {
 
     private static final String SIN_TUTOR = "Sin tutor asignado";
@@ -39,53 +29,59 @@ public class GetResumenEntrevistasAdminService implements GetResumenEntrevistasA
     private final AssignmentRepositoryPort assignmentRepositoryPort;
     private final TutorRepositoryPort tutorRepositoryPort;
     private final JpaUsuarioRepository jpaUsuarioRepository;
+    private final PeriodoAcademicoService periodoAcademicoService;
 
     public GetResumenEntrevistasAdminService(StudentRepositoryPort studentRepositoryPort,
                                              EntrevistaJpaRepository entrevistaJpaRepository,
                                              AssignmentRepositoryPort assignmentRepositoryPort,
                                              TutorRepositoryPort tutorRepositoryPort,
-                                             JpaUsuarioRepository jpaUsuarioRepository) {
+                                             JpaUsuarioRepository jpaUsuarioRepository,
+                                             PeriodoAcademicoService periodoAcademicoService) {
         this.studentRepositoryPort = studentRepositoryPort;
         this.entrevistaJpaRepository = entrevistaJpaRepository;
         this.assignmentRepositoryPort = assignmentRepositoryPort;
         this.tutorRepositoryPort = tutorRepositoryPort;
         this.jpaUsuarioRepository = jpaUsuarioRepository;
+        this.periodoAcademicoService = periodoAcademicoService;
     }
 
     @Override
     public ResumenEntrevistasResponseDto execute(String agruparPorParam) {
-        // Validar parámetro
+        return execute(agruparPorParam, null);
+    }
+
+    @Override
+    public ResumenEntrevistasResponseDto execute(String agruparPorParam, String periodoFiltro) {
         String agruparPor = (agruparPorParam == null || agruparPorParam.isBlank()) ? "tutor" : agruparPorParam.trim().toLowerCase();
         if (!agruparPor.equals("tutor") && !agruparPor.equals("carrera")) {
             throw new BadRequestException("El parámetro agruparPor solo permite 'tutor' o 'carrera'");
         }
 
-        // 1. Obtener todos los alumnos
+        String periodoDeseado = (periodoFiltro != null && !periodoFiltro.isBlank())
+                ? periodoAcademicoService.normalizar(periodoFiltro)
+                : periodoAcademicoService.getPeriodoActual();
+
+        List<Assignment> asignaciones = assignmentRepositoryPort.findAll();
         List<Alumno> alumnos = studentRepositoryPort.findAll();
 
-        // 2. Obtener TODAS las entrevistas en 1 sola query (sin N+1)
+        // Filtrar alumnos por el periodo deseado con la regla unificada
+        List<Alumno> alumnosFiltrados = alumnos.stream()
+                .filter(a -> coincidePeriodo(a, periodoDeseado, asignaciones))
+                .toList();
+
         List<EntrevistaEntity> todasEntrevistas = entrevistaJpaRepository.findAllByOrderByFechaDesc();
 
-        // 3. Agrupar entrevistas por alumnoId → lista ya ordenada desc por fecha
         Map<String, List<EntrevistaEntity>> entrevistasPorAlumno = todasEntrevistas.stream()
                 .collect(Collectors.groupingBy(EntrevistaEntity::getAlumnoId));
 
-        // 4. Cachés de tutores para evitar queries repetidas
-        Map<Long, Optional<Tutor>> cacheTutores = new HashMap<>();
-        // Precarga todos los tutores de una vez
         List<Tutor> todosLosTutores = tutorRepositoryPort.findAll();
         Map<Long, Tutor> tutorPorId = todosLosTutores.stream()
                 .collect(Collectors.toMap(Tutor::getId, t -> t));
 
-        // 5. Obtener todas las asignaciones
-        List<Assignment> asignaciones = assignmentRepositoryPort.findAll();
-
-        // 6. Construir AlumnoResumenDto para cada alumno
-        List<AlumnoResumenDto> alumnosResumen = alumnos.stream()
+        List<AlumnoResumenDto> alumnosResumen = alumnosFiltrados.stream()
                 .map(alumno -> buildAlumnoResumen(alumno, entrevistasPorAlumno, tutorPorId, asignaciones))
                 .collect(Collectors.toList());
 
-        // 7. Agrupar según parámetro
         List<GrupoEntrevistasDto> grupos;
         if ("carrera".equals(agruparPor)) {
             grupos = agruparPorCarrera(alumnosResumen);
@@ -99,9 +95,32 @@ public class GetResumenEntrevistasAdminService implements GetResumenEntrevistasA
                 .build();
     }
 
-    // ----------------------------------------------------------
-    // Construcción del DTO de cada alumno
-    // ----------------------------------------------------------
+    /**
+     * Regla unificada de periodo para un alumno:
+     * 1. Si alumno.semestre coincide directamente (normalizado) con periodoDeseado -> true.
+     * 2. Si alumno.semestre es un ciclo corto (ej. "3") o nulo, busca si alguna asignación
+     *    del alumno (por carrera/grupo/tutor) corresponde al periodoDeseado.
+     */
+    private boolean coincidePeriodo(Alumno alumno, String periodoDeseado, List<Assignment> asignaciones) {
+        String sem = alumno.getSemestre();
+        if (sem != null && periodoAcademicoService.sonEquivalentes(sem, periodoDeseado)) {
+            return true;
+        }
+
+        // Si el semestre tiene formato de año (ej 2024-1, 2025-1) y no coincide, NO pertenece a este periodo
+        String normSem = periodoAcademicoService.normalizar(sem);
+        if (normSem.matches("^\\d{4}-I{1,2}$")) {
+            return false;
+        }
+
+        // Fallback: coincidencia por asignación
+        return asignaciones.stream().anyMatch(asg ->
+                periodoAcademicoService.sonEquivalentes(asg.getPeriodo(), periodoDeseado) &&
+                (alumno.getCarrera() != null && alumno.getCarrera().equalsIgnoreCase(asg.getEspecialidad())) &&
+                (alumno.getGrupo() != null && alumno.getGrupo().equalsIgnoreCase(asg.getGrupo())) &&
+                (sem == null || sem.equalsIgnoreCase(asg.getCiclo()))
+        );
+    }
 
     private AlumnoResumenDto buildAlumnoResumen(Alumno alumno,
                                                  Map<String, List<EntrevistaEntity>> entrevistasPorAlumno,
@@ -110,17 +129,14 @@ public class GetResumenEntrevistasAdminService implements GetResumenEntrevistasA
         String alumnoIdStr = String.valueOf(alumno.getId());
         List<EntrevistaEntity> entrevistasAlumno = entrevistasPorAlumno.getOrDefault(alumnoIdStr, Collections.emptyList());
 
-        // Último nivel de riesgo
         String ultimoNivel = entrevistasAlumno.isEmpty()
                 ? "SIN EVALUAR"
                 : entrevistasAlumno.get(0).getNivelRiesgo() != null
                     ? entrevistasAlumno.get(0).getNivelRiesgo().name()
                     : "SIN EVALUAR";
 
-        // Fecha de la última entrevista
         var fechaUltima = entrevistasAlumno.isEmpty() ? null : entrevistasAlumno.get(0).getFecha();
 
-        // Resolver nombre del tutor
         String tutorNombre = resolverNombreTutor(alumno, tutorPorId, asignaciones);
 
         return AlumnoResumenDto.builder()
@@ -142,13 +158,11 @@ public class GetResumenEntrevistasAdminService implements GetResumenEntrevistasA
     private String resolverNombreTutor(Alumno alumno,
                                         Map<Long, Tutor> tutorPorId,
                                         List<Assignment> asignaciones) {
-        // Prioridad 1: tutor directo del alumno
         if (alumno.getTutorId() != null) {
             Tutor tutor = tutorPorId.get(alumno.getTutorId());
             if (tutor != null) {
                 return nombreCompleto(tutor.getNombre(), tutor.getApellido());
             }
-            // El tutor ya no existe → intentar en usuarios
             Optional<UsuarioEntity> usuario = jpaUsuarioRepository.findById(alumno.getTutorId());
             if (usuario.isPresent()) {
                 return usuario.get().getNombre();
@@ -156,15 +170,14 @@ public class GetResumenEntrevistasAdminService implements GetResumenEntrevistasA
             return "Tutor no registrado (id " + alumno.getTutorId() + ")";
         }
 
-        // Prioridad 2: buscar asignación por carrera/semestre/grupo
         String carrera = alumno.getCarrera();
         String semestre = alumno.getSemestre();
         String grupo = alumno.getGrupo();
 
         Optional<Assignment> asgOpt = asignaciones.stream()
-                .filter(a -> semestre != null && semestre.equals(a.getPeriodo())
-                          && carrera != null && carrera.equals(a.getEspecialidad())
-                          && grupo != null && grupo.equals(a.getGrupo()))
+                .filter(a -> (semestre == null || periodoAcademicoService.sonEquivalentes(semestre, a.getPeriodo()) || semestre.equalsIgnoreCase(a.getCiclo()))
+                          && carrera != null && carrera.equalsIgnoreCase(a.getEspecialidad())
+                          && grupo != null && grupo.equalsIgnoreCase(a.getGrupo()))
                 .findFirst();
 
         if (asgOpt.isPresent()) {
@@ -174,95 +187,95 @@ public class GetResumenEntrevistasAdminService implements GetResumenEntrevistasA
                 if (tutor != null) {
                     return nombreCompleto(tutor.getNombre(), tutor.getApellido());
                 }
-                // Tutor borrado → fallback a tutorNombre de la asignación
                 if (asg.getTutorNombre() != null && !asg.getTutorNombre().isBlank()) {
                     return asg.getTutorNombre();
                 }
                 return "Tutor no registrado (id " + asg.getTutorId() + ")";
             }
-        }
-
-        // Prioridad 3: sin tutor
-        return SIN_TUTOR;
-    }
-
-    private String nombreCompleto(String nombre, String apellido) {
-        String n = nombre != null ? nombre.trim() : "";
-        String a = apellido != null ? apellido.trim() : "";
-        return (n + " " + a).trim();
-    }
-
-    // ----------------------------------------------------------
-    // Agrupación por tutor
-    // ----------------------------------------------------------
-
-    private List<GrupoEntrevistasDto> agruparPorTutor(List<AlumnoResumenDto> alumnos) {
-        // Agrupar por tutorNombre
-        Map<String, List<AlumnoResumenDto>> porTutor = alumnos.stream()
-                .collect(Collectors.groupingBy(AlumnoResumenDto::getTutorNombre));
-
-        List<GrupoEntrevistasDto> grupos = new ArrayList<>();
-        GrupoEntrevistasDto sinTutorGrupo = null;
-
-        // Ordenar tutor por nombre, pero "Sin tutor asignado" siempre al final
-        List<String> tutorKeys = new ArrayList<>(porTutor.keySet());
-        tutorKeys.sort(String.CASE_INSENSITIVE_ORDER);
-
-        for (String tutorNombre : tutorKeys) {
-            List<AlumnoResumenDto> lista = porTutor.get(tutorNombre);
-            // Ordenar alumnos por apellido+nombre
-            lista.sort(Comparator.comparing(AlumnoResumenDto::getApellido, String.CASE_INSENSITIVE_ORDER)
-                    .thenComparing(AlumnoResumenDto::getNombre, String.CASE_INSENSITIVE_ORDER));
-            int evaluados = (int) lista.stream().filter(a -> a.getTotalEntrevistas() > 0).count();
-
-            GrupoEntrevistasDto grupo = GrupoEntrevistasDto.builder()
-                    .nombre(tutorNombre)
-                    .totalAlumnos(lista.size())
-                    .evaluados(evaluados)
-                    .alumnos(lista)
-                    .build();
-
-            if (SIN_TUTOR.equals(tutorNombre)) {
-                sinTutorGrupo = grupo;
-            } else {
-                grupos.add(grupo);
+            if (asg.getTutorNombre() != null && !asg.getTutorNombre().isBlank()) {
+                return asg.getTutorNombre();
             }
         }
 
-        // "Sin tutor asignado" siempre al final
-        if (sinTutorGrupo != null) {
-            grupos.add(sinTutorGrupo);
-        }
-
-        return grupos;
+        return SIN_TUTOR;
     }
 
-    // ----------------------------------------------------------
-    // Agrupación por carrera
-    // ----------------------------------------------------------
+    private List<GrupoEntrevistasDto> agruparPorTutor(List<AlumnoResumenDto> alumnos) {
+        Map<String, List<AlumnoResumenDto>> porTutor = alumnos.stream()
+                .collect(Collectors.groupingBy(AlumnoResumenDto::getTutorNombre));
+
+        List<String> tutorKeys = new ArrayList<>(porTutor.keySet());
+        tutorKeys.sort(String.CASE_INSENSITIVE_ORDER);
+
+        List<GrupoEntrevistasDto> resultado = new ArrayList<>();
+        GrupoEntrevistasDto sinTutorGrupo = null;
+
+        for (String tutorNombre : tutorKeys) {
+            List<AlumnoResumenDto> lista = porTutor.get(tutorNombre);
+            lista.sort(Comparator.comparing(AlumnoResumenDto::getApellido, String.CASE_INSENSITIVE_ORDER)
+                    .thenComparing(AlumnoResumenDto::getNombre, String.CASE_INSENSITIVE_ORDER));
+            GrupoEntrevistasDto grupo = crearGrupoDto(tutorNombre, lista);
+            if (SIN_TUTOR.equals(tutorNombre)) {
+                sinTutorGrupo = grupo;
+            } else {
+                resultado.add(grupo);
+            }
+        }
+
+        if (sinTutorGrupo != null) {
+            resultado.add(sinTutorGrupo);
+        }
+
+        return resultado;
+    }
 
     private List<GrupoEntrevistasDto> agruparPorCarrera(List<AlumnoResumenDto> alumnos) {
         Map<String, List<AlumnoResumenDto>> porCarrera = alumnos.stream()
-                .collect(Collectors.groupingBy(a -> a.getCarrera() != null ? a.getCarrera() : "Sin carrera"));
+                .collect(Collectors.groupingBy(a -> (a.getCarrera() == null || a.getCarrera().isBlank())
+                        ? "Sin carrera asignada"
+                        : a.getCarrera()));
 
         List<String> carreraKeys = new ArrayList<>(porCarrera.keySet());
         carreraKeys.sort(String.CASE_INSENSITIVE_ORDER);
 
-        List<GrupoEntrevistasDto> grupos = new ArrayList<>();
+        List<GrupoEntrevistasDto> resultado = new ArrayList<>();
+        GrupoEntrevistasDto sinCarreraGrupo = null;
+
         for (String carrera : carreraKeys) {
             List<AlumnoResumenDto> lista = porCarrera.get(carrera);
             lista.sort(Comparator.comparing(AlumnoResumenDto::getApellido, String.CASE_INSENSITIVE_ORDER)
                     .thenComparing(AlumnoResumenDto::getNombre, String.CASE_INSENSITIVE_ORDER));
-            int evaluados = (int) lista.stream().filter(a -> a.getTotalEntrevistas() > 0).count();
-
-            grupos.add(GrupoEntrevistasDto.builder()
-                    .nombre(carrera)
-                    .totalAlumnos(lista.size())
-                    .evaluados(evaluados)
-                    .alumnos(lista)
-                    .build());
+            GrupoEntrevistasDto grupo = crearGrupoDto(carrera, lista);
+            if ("Sin carrera asignada".equalsIgnoreCase(carrera)) {
+                sinCarreraGrupo = grupo;
+            } else {
+                resultado.add(grupo);
+            }
         }
 
-        return grupos;
+        if (sinCarreraGrupo != null) {
+            resultado.add(sinCarreraGrupo);
+        }
+
+        return resultado;
+    }
+
+    private GrupoEntrevistasDto crearGrupoDto(String nombre, List<AlumnoResumenDto> alumnosGrupo) {
+        int total = alumnosGrupo.size();
+        int evaluados = (int) alumnosGrupo.stream()
+                .filter(a -> a.getTotalEntrevistas() != null && a.getTotalEntrevistas() > 0)
+                .count();
+
+        return GrupoEntrevistasDto.builder()
+                .nombre(nombre)
+                .totalAlumnos(total)
+                .evaluados(evaluados)
+                .alumnos(alumnosGrupo)
+                .build();
+    }
+
+    private String nombreCompleto(String nombre, String apellido) {
+        if (apellido == null || apellido.isBlank()) return nombre;
+        return nombre + " " + apellido;
     }
 }

@@ -4,7 +4,7 @@ import com.tecsup.smre.auth.domain.model.Role;
 import com.tecsup.smre.auth.domain.model.Usuario;
 import com.tecsup.smre.career.domain.service.CarreraService;
 import com.tecsup.smre.exception.ResourceNotFoundException;
-import com.tecsup.smre.exception.UnauthorizedException;
+import org.springframework.security.access.AccessDeniedException;
 import com.tecsup.smre.interview.domain.model.Entrevista;
 import com.tecsup.smre.interview.domain.model.NivelRiesgo;
 import com.tecsup.smre.result.application.dto.response.ResultadoResponseDto;
@@ -78,7 +78,7 @@ class ResultadoServiceTest {
 
         Usuario tutorAjeno = Usuario.builder().id(5L).rol(Role.TUTOR).build();
 
-        assertThrows(UnauthorizedException.class, () -> service.getResultado(1L, tutorAjeno));
+        assertThrows(AccessDeniedException.class, () -> service.getResultado(1L, tutorAjeno));
     }
 
     @Test
@@ -133,7 +133,7 @@ class ResultadoServiceTest {
 
         Usuario tutorDuenio = Usuario.builder().id(2L).rol(Role.TUTOR).build();
 
-        assertThrows(UnauthorizedException.class, () -> service.exportar(1L, tutorDuenio));
+        assertThrows(AccessDeniedException.class, () -> service.exportar(1L, tutorDuenio));
     }
 
     @Test
@@ -142,7 +142,7 @@ class ResultadoServiceTest {
 
         Usuario tutorAjeno = Usuario.builder().id(5L).rol(Role.TUTOR).build();
 
-        assertThrows(UnauthorizedException.class, () -> service.exportar(1L, tutorAjeno));
+        assertThrows(AccessDeniedException.class, () -> service.exportar(1L, tutorAjeno));
     }
 
     @Test

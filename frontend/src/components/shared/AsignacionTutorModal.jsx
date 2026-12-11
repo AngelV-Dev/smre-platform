@@ -21,7 +21,7 @@ const CARRERAS = [
 const CICLOS = ["1", "2", "3", "4", "5", "6"];
 const GRUPOS = ["A", "B", "C", "D", "E", "F", "G"];
 
-const AsignacionTutorModal = ({ isOpen, onClose, onSaved }) => {
+const AsignacionTutorModal = ({ isOpen, onClose, onSaved, periodoDefault = "2026-II" }) => {
   const [tutores, setTutores] = useState([]);
   const [loadingTutores, setLoadingTutores] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -29,7 +29,7 @@ const AsignacionTutorModal = ({ isOpen, onClose, onSaved }) => {
 
   const [form, setForm] = useState({
     tutorId: "",
-    periodo: "2026-1",
+    periodo: periodoDefault || "2026-II",
     especialidad: "",
     ciclo: "",
     grupo: "",
@@ -50,10 +50,10 @@ const AsignacionTutorModal = ({ isOpen, onClose, onSaved }) => {
       }
     };
     cargarTutores();
-    // Reset form on open
-    setForm({ tutorId: "", periodo: "2026-1", especialidad: "", ciclo: "", grupo: "", secciones: "" });
+    // Reset form on open con periodo activo
+    setForm({ tutorId: "", periodo: periodoDefault || "2026-II", especialidad: "", ciclo: "", grupo: "", secciones: "" });
     setError("");
-  }, [isOpen]);
+  }, [isOpen, periodoDefault]);
 
   if (!isOpen) return null;
 

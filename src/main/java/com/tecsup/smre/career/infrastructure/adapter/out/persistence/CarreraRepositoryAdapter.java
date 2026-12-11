@@ -48,4 +48,9 @@ public class CarreraRepositoryAdapter implements CarreraRepositoryPort {
         if (nombre == null) return false;
         return jpaCarreraRepository.existsByNombreIgnoreCase(nombre.trim());
     }
+
+    @Override
+    public void deleteById(Long id) {
+        jpaCarreraRepository.deleteById(id);
+    }
 }
