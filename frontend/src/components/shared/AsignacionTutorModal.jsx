@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import api from "../../api/axiosInstance";
+import { normalizarPeriodo } from "../../utils/periodoHelper";
 import "../layout/Layout.css";
 
 const CARRERAS = [
@@ -68,7 +69,7 @@ const AsignacionTutorModal = ({ isOpen, onClose, onSaved, periodoDefault = "2026
     try {
       await api.post("/api/v1/admin/asignaciones", {
         tutorId: parseInt(form.tutorId),
-        periodo: form.periodo,
+        periodo: normalizarPeriodo(form.periodo) || form.periodo,
         especialidad: form.especialidad,
         ciclo: form.ciclo,
         grupo: form.grupo,

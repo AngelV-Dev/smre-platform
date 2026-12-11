@@ -96,76 +96,18 @@ public class EntrevistaService implements GetAlumnosTutorUseCase, IniciarEntrevi
     }
 
     /**
-     * Filtro del tutor: un alumno solo es visible para el tutor si coincide en periodo activo,
-     * carrera, ciclo y grupo con una de sus filas de la tabla asignaciones (o si es un Alumno Especial
-     * asignado directamente a su tutor_id).
+     * Filtro del tutor: delega en PeriodoAcademicoService.alumnoEsVisibleParaTutor
+     * (periodo activo, carrera, ciclo y grupo o Alumno Especial asignado a tutor_id).
      */
     private List<Alumno> filtrarAlumnosTutor(List<Assignment> assignments, Long usuarioId, Long entityId) {
-        String periodoActual = periodoAcademicoService.getPeriodoActual();
-
-        List<Assignment> asignacionesPeriodo = (assignments == null ? List.<Assignment>of() : assignments).stream()
-                .filter(asg -> periodoAcademicoService.sonEquivalentes(asg.getPeriodo(), periodoActual))
-                .toList();
-
         return studentRepositoryPort.findAll().stream()
                 .filter(alumno -> alumno.getEstado() == null || alumno.getEstado() == EstadoAlumno.ACTIVO)
-                .filter(alumno -> {
-                    // Restricción de periodo: si el semestre del alumno es un periodo anual (ej: 2024-1)
-                    // que no coincide con el periodo activo, queda excluido.
-                    String sem = alumno.getSemestre();
-                    if (sem != null) {
-                        String normSem = periodoAcademicoService.normalizar(sem);
-                        if (normSem.matches("^\\d{4}-I{1,2}$") && !periodoAcademicoService.sonEquivalentes(normSem, periodoActual)) {
-                            return false;
-                        }
-                    }
-
-                    // Caso 1: Alumno Especial asignado directamente al tutor
-                    boolean esEspecial = alumno.getTutorId() != null &&
-                            (alumno.getTutorId().equals(usuarioId) || (entityId != null && alumno.getTutorId().equals(entityId)));
-                    if (esEspecial) {
-                        return true;
-                    }
-
-                    // Caso 2: Coincide con una de las asignaciones del tutor en periodo activo (carrera, ciclo y grupo juntos)
-                    return asignacionesPeriodo.stream().anyMatch(asg ->
-                            coincideAlumnoConAsignacion(alumno, asg, periodoActual)
-                    );
-                })
+                .filter(alumno -> periodoAcademicoService.alumnoEsVisibleParaTutor(alumno, assignments, usuarioId, entityId))
                 .collect(Collectors.toList());
     }
 
     private boolean coincideAlumnoConAsignacion(Alumno alumno, Assignment asg, String periodoActual) {
-        if (alumno == null || asg == null) return false;
-
-        // 1. Asignación debe ser del periodo activo
-        if (!periodoAcademicoService.sonEquivalentes(asg.getPeriodo(), periodoActual)) {
-            return false;
-        }
-
-        // Si el semestre del alumno es de otro año/periodo (ej: 2024-1) -> descartar
-        String sem = alumno.getSemestre();
-        if (sem != null) {
-            String normSem = periodoAcademicoService.normalizar(sem);
-            if (normSem.matches("^\\d{4}-I{1,2}$") && !periodoAcademicoService.sonEquivalentes(normSem, periodoActual)) {
-                return false;
-            }
-        }
-
-        // 2. Coincidir en Carrera / Especialidad
-        if (alumno.getCarrera() == null || asg.getEspecialidad() == null ||
-                !alumno.getCarrera().trim().equalsIgnoreCase(asg.getEspecialidad().trim())) {
-            return false;
-        }
-
-        // 3. Coincidir en Grupo
-        if (alumno.getGrupo() == null || asg.getGrupo() == null ||
-                !alumno.getGrupo().trim().equalsIgnoreCase(asg.getGrupo().trim())) {
-            return false;
-        }
-
-        // 4. Coincidir en Ciclo
-        return coincideCiclo(asg.getCiclo(), sem, asg.getPeriodo());
+        return periodoAcademicoService.coincideAlumnoConAsignacion(alumno, asg, periodoActual);
     }
 
     @Override
@@ -221,20 +163,18 @@ public class EntrevistaService implements GetAlumnosTutorUseCase, IniciarEntrevi
 
         if (periodo != null && !periodo.trim().isEmpty()) {
             asignaciones = asignaciones.stream()
-                    .filter(a -> a.getPeriodo() != null && a.getPeriodo().equalsIgnoreCase(periodo.trim()))
+                    .filter(a -> periodoAcademicoService.sonEquivalentes(a.getPeriodo(), periodo))
                     .collect(Collectors.toList());
         }
 
-        // 3. Obtener alumnos que actualmente pertenecen a este tutor segÃºn filtro compartido
+        // 3. Obtener alumnos que actualmente pertenecen a este tutor según filtro compartido
         List<Alumno> todosAlumnos = studentRepositoryPort.findAll();
 
         return asignaciones.stream().map(asg -> {
-            // Filtrar alumnos que coinciden hoy con este grupo especÃ­fico
+            // Filtrar alumnos que coinciden hoy con este grupo específico
             List<Alumno> alumnosGrupo = todosAlumnos.stream()
                     .filter(al -> al.getEstado() == null || al.getEstado() == EstadoAlumno.ACTIVO)
-                    .filter(al -> (al.getSemestre() != null && al.getSemestre().equalsIgnoreCase(asg.getPeriodo())) &&
-                                  (al.getCarrera() != null && al.getCarrera().equalsIgnoreCase(asg.getEspecialidad())) &&
-                                  (al.getGrupo() != null && al.getGrupo().equalsIgnoreCase(asg.getGrupo())))
+                    .filter(al -> periodoAcademicoService.coincideAlumnoConAsignacion(al, asg, asg.getPeriodo()))
                     .collect(Collectors.toList());
 
             int totalAlumnos = alumnosGrupo.size();
@@ -437,51 +377,8 @@ public class EntrevistaService implements GetAlumnosTutorUseCase, IniciarEntrevi
         );
     }
 
-    private boolean coincideCiclo(String cicloAsg, String cicloAlumno, String periodoAsg) {
-        if (cicloAsg == null || cicloAsg.isBlank()) {
-            return true;
-        }
-        if (cicloAlumno == null || cicloAlumno.isBlank()) {
-            return false;
-        }
-        String asg = cicloAsg.trim();
-        String al = cicloAlumno.trim();
-        if (asg.equalsIgnoreCase(al)) return true;
-
-        if (periodoAcademicoService.sonEquivalentes(asg, al)) {
-            return true;
-        }
-
-        String asgNorm = normalizarCiclo(asg);
-        String alNorm = normalizarCiclo(al);
-        if (asgNorm != null && alNorm != null) {
-            return asgNorm.equals(alNorm);
-        }
-
-        // Si el alumno tiene almacenado el periodo (ej: "2026-II") y coincide con el periodo de la asignación
-        if (alNorm == null && periodoAsg != null && periodoAcademicoService.sonEquivalentes(al, periodoAsg)) {
-            return true;
-        }
-
-        return false;
-    }
-
     private boolean coincideCiclo(String cicloAsg, String cicloFiltro) {
-        return coincideCiclo(cicloAsg, cicloFiltro, null);
-    }
-
-    private String normalizarCiclo(String ciclo) {
-        if (ciclo == null) return null;
-        String c = ciclo.trim().toUpperCase().replace("CICLO", "").trim();
-        return switch (c) {
-            case "1", "I" -> "1";
-            case "2", "II" -> "2";
-            case "3", "III" -> "3";
-            case "4", "IV" -> "4";
-            case "5", "V" -> "5";
-            case "6", "VI" -> "6";
-            default -> null;
-        };
+        return periodoAcademicoService.coincideCiclo(cicloAsg, cicloFiltro, null);
     }
 
     private List<Alumno> obtenerAlumnosTutorAutenticado() {

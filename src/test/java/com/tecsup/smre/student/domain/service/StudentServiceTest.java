@@ -1,7 +1,11 @@
 package com.tecsup.smre.student.domain.service;
 
+import com.tecsup.smre.assignment.domain.model.Assignment;
+import com.tecsup.smre.assignment.domain.port.out.AssignmentRepositoryPort;
 import com.tecsup.smre.auth.domain.model.Role;
 import com.tecsup.smre.auth.domain.model.Usuario;
+import com.tecsup.smre.auth.domain.port.out.UsuarioRepositoryPort;
+import com.tecsup.smre.common.service.PeriodoAcademicoService;
 import com.tecsup.smre.student.application.dto.request.CorregirAlumnoRequest;
 import com.tecsup.smre.student.application.dto.response.StudentResponse;
 import com.tecsup.smre.student.domain.model.Alumno;
@@ -14,6 +18,11 @@ import com.tecsup.smre.student.infrastructure.adapter.out.persistence.JpaAlumnoC
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -152,5 +161,68 @@ class StudentServiceTest {
         assertTrue(audit.getDetalleCambios().contains("Alumno Especial"));
         assertTrue(audit.getDetalleCambios().contains("Mecanica"));
         assertTrue(audit.getDetalleCambios().contains("Diseño y Desarrollo de Software"));
+    }
+
+    @Test
+    void findAllYFindByIdFiltranPorPeriodoActivoYPorTutor() {
+        PeriodoAcademicoService periodoService = new PeriodoAcademicoService(); // 2026-II
+        AssignmentRepositoryPort assignmentRepo = mock(AssignmentRepositoryPort.class);
+        UsuarioRepositoryPort usuarioRepo = mock(UsuarioRepositoryPort.class);
+
+        StudentService serviceConFiltro = new StudentService(
+                studentRepositoryPort, carreraHistorialRepository, auditLogRepository,
+                null, null, null, periodoService, assignmentRepo, usuarioRepo
+        );
+
+        Alumno carlos2024 = Alumno.builder()
+                .id(5L).codigo("2024001").nombre("Carlos").apellido("Duplicado Test")
+                .carrera("Diseño y Desarrollo de Software").semestre("2024-1").grupo("A").estado(EstadoAlumno.ACTIVO).build();
+        Alumno ana2026 = Alumno.builder()
+                .id(6L).codigo("2026001").nombre("Ana").apellido("Vargas")
+                .carrera("Diseño y Desarrollo de Software").semestre("2026-II").grupo("A").estado(EstadoAlumno.ACTIVO).build();
+        Alumno luisOtroGrupo = Alumno.builder()
+                .id(7L).codigo("2026002").nombre("Luis").apellido("Soto")
+                .carrera("Diseño y Desarrollo de Software").semestre("2026-II").grupo("B").estado(EstadoAlumno.ACTIVO).build();
+
+        when(studentRepositoryPort.findAll()).thenReturn(List.of(carlos2024, ana2026, luisOtroGrupo));
+        when(studentRepositoryPort.findById(5L)).thenReturn(Optional.of(carlos2024));
+        when(studentRepositoryPort.findById(6L)).thenReturn(Optional.of(ana2026));
+        when(studentRepositoryPort.findById(7L)).thenReturn(Optional.of(luisOtroGrupo));
+
+        Assignment asgTutor = Assignment.builder()
+                .id(1L).tutorId(10L).periodo("2026-II")
+                .especialidad("Diseño y Desarrollo de Software").ciclo("IV").grupo("A").build();
+        when(assignmentRepo.findAll()).thenReturn(List.of(asgTutor));
+        when(usuarioRepo.findByEmail("tutor@tecsup.edu.pe")).thenReturn(Optional.of(
+                Usuario.builder().id(10L).email("tutor@tecsup.edu.pe").rol(Role.TUTOR).build()));
+
+        try {
+            // 1. Como ADMIN: ve ambos de 2026-II, pero NO a Carlos de 2024-1
+            var ctxAdmin = SecurityContextHolder.createEmptyContext();
+            ctxAdmin.setAuthentication(
+                    new UsernamePasswordAuthenticationToken("admin@tecsup.edu.pe", null,
+                            List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+            SecurityContextHolder.setContext(ctxAdmin);
+
+            List<StudentResponse> listaAdmin = serviceConFiltro.findAll();
+            assertEquals(2, listaAdmin.size());
+            assertTrue(listaAdmin.stream().noneMatch(a -> a.getId().equals(5L)));
+            assertTrue(serviceConFiltro.findById(5L).isEmpty());
+
+            // 2. Como TUTOR: ve solo a Ana (Grupo A) y NO a Luis (Grupo B) ni a Carlos (2024-1)
+            var ctxTutor = SecurityContextHolder.createEmptyContext();
+            ctxTutor.setAuthentication(
+                    new UsernamePasswordAuthenticationToken("tutor@tecsup.edu.pe", null,
+                            List.of(new SimpleGrantedAuthority("ROLE_TUTOR"))));
+            SecurityContextHolder.setContext(ctxTutor);
+
+            List<StudentResponse> listaTutor = serviceConFiltro.findAll();
+            assertEquals(1, listaTutor.size());
+            assertEquals(6L, listaTutor.get(0).getId());
+            assertTrue(serviceConFiltro.findById(6L).isPresent());
+            assertThrows(AccessDeniedException.class, () -> serviceConFiltro.findById(7L));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 }

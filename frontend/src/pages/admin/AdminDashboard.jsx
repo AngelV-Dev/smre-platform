@@ -3,7 +3,7 @@ import '../../components/layout/Layout.css';
 import AsignacionTutorModal from '../../components/shared/AsignacionTutorModal';
 import GraficosDashboard from '../../components/shared/GraficosDashboard';
 import api from '../../api/axiosInstance';
-import { normalizarPeriodo } from '../../utils/periodoHelper';
+import { normalizarPeriodo, sonPeriodosEquivalentes } from '../../utils/periodoHelper';
 
 const AdminDashboard = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -99,16 +99,16 @@ const AdminDashboard = () => {
           <button
             type="button"
             onClick={handleGuardarPeriodoActivo}
-            disabled={guardandoPeriodo || inputPeriodo === periodo}
+            disabled={guardandoPeriodo || sonPeriodosEquivalentes(inputPeriodo, periodo)}
             style={{
               padding: '6px 14px',
               borderRadius: '6px',
               border: 'none',
-              backgroundColor: inputPeriodo !== periodo ? '#0284c7' : '#94a3b8',
+              backgroundColor: !sonPeriodosEquivalentes(inputPeriodo, periodo) ? '#0284c7' : '#94a3b8',
               color: '#ffffff',
               fontSize: '12px',
               fontWeight: '700',
-              cursor: inputPeriodo !== periodo ? 'pointer' : 'default',
+              cursor: !sonPeriodosEquivalentes(inputPeriodo, periodo) ? 'pointer' : 'default',
               transition: 'background-color 0.2s'
             }}
           >

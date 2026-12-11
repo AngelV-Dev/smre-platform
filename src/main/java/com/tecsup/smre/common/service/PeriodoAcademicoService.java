@@ -190,6 +190,146 @@ public class PeriodoAcademicoService {
     }
 
     /**
+     * Regla compartida de visibilidad para un TUTOR:
+     * un alumno solo es visible si pertenece al periodo activo y:
+     * - es Alumno Especial asignado directamente a su tutor_id, o
+     * - coincide en periodo activo, carrera, ciclo y grupo con una de las asignaciones del tutor.
+     */
+    public boolean alumnoEsVisibleParaTutor(Alumno alumno, List<Assignment> asignacionesTutor, Long usuarioId, Long tutorEntityId) {
+        if (alumno == null) return false;
+        String periodoActual = getPeriodoActivo();
+
+        String sem = alumno.getSemestre();
+        if (sem != null) {
+            String normSem = normalizar(sem);
+            if (normSem.matches("^\\d{4}-I{1,2}$") && !sonEquivalentes(normSem, periodoActual)) {
+                return false;
+            }
+        }
+
+        boolean esEspecial = alumno.getTutorId() != null &&
+                ((usuarioId != null && alumno.getTutorId().equals(usuarioId))
+                        || (tutorEntityId != null && alumno.getTutorId().equals(tutorEntityId)));
+        if (esEspecial) {
+            return true;
+        }
+
+        if (asignacionesTutor == null || asignacionesTutor.isEmpty()) {
+            return false;
+        }
+
+        return asignacionesTutor.stream()
+                .filter(asg -> sonEquivalentes(asg.getPeriodo(), periodoActual))
+                .anyMatch(asg -> coincideAlumnoConAsignacion(alumno, asg, periodoActual));
+    }
+
+    /**
+     * Regla de pertenencia al periodo activo para vista de ADMIN:
+     * - Si alumno.semestre es un periodo anual (ej: "2024-1", "2026-II"), debe ser equivalente al periodo activo.
+     * - Si alumno.semestre es un ciclo corto (ej: "IV", "3"), se considera vigente salvo que sus asignaciones
+     *   pertenezcan exclusivamente a otros periodos distintos al activo.
+     */
+    public boolean alumnoPerteneceAPeriodoParaAdmin(Alumno alumno, String periodoDeseado, List<Assignment> todasAsignaciones) {
+        if (alumno == null || periodoDeseado == null || periodoDeseado.isBlank()) {
+            return false;
+        }
+        String sem = alumno.getSemestre();
+        if (sem != null && sonEquivalentes(sem, periodoDeseado)) {
+            return true;
+        }
+
+        String normSem = normalizar(sem);
+        if (normSem.matches("^\\d{4}-I{1,2}$")) {
+            return false;
+        }
+
+        if (alumno.getTutorId() != null || todasAsignaciones == null || todasAsignaciones.isEmpty()) {
+            return true;
+        }
+
+        List<Assignment> asigsDelGrupo = todasAsignaciones.stream()
+                .filter(asg -> (alumno.getCarrera() != null && alumno.getCarrera().equalsIgnoreCase(asg.getEspecialidad()))
+                        && (alumno.getGrupo() != null && alumno.getGrupo().equalsIgnoreCase(asg.getGrupo()))
+                        && coincideCiclo(asg.getCiclo(), sem, asg.getPeriodo()))
+                .toList();
+
+        if (asigsDelGrupo.isEmpty()) {
+            return true;
+        }
+        return asigsDelGrupo.stream().anyMatch(asg -> sonEquivalentes(asg.getPeriodo(), periodoDeseado));
+    }
+
+    public boolean coincideAlumnoConAsignacion(Alumno alumno, Assignment asg, String periodoActual) {
+        if (alumno == null || asg == null) return false;
+
+        if (!sonEquivalentes(asg.getPeriodo(), periodoActual)) {
+            return false;
+        }
+
+        String sem = alumno.getSemestre();
+        if (sem != null) {
+            String normSem = normalizar(sem);
+            if (normSem.matches("^\\d{4}-I{1,2}$") && !sonEquivalentes(normSem, periodoActual)) {
+                return false;
+            }
+        }
+
+        if (alumno.getCarrera() == null || asg.getEspecialidad() == null ||
+                !alumno.getCarrera().trim().equalsIgnoreCase(asg.getEspecialidad().trim())) {
+            return false;
+        }
+
+        if (alumno.getGrupo() == null || asg.getGrupo() == null ||
+                !alumno.getGrupo().trim().equalsIgnoreCase(asg.getGrupo().trim())) {
+            return false;
+        }
+
+        return coincideCiclo(asg.getCiclo(), sem, asg.getPeriodo());
+    }
+
+    public boolean coincideCiclo(String cicloAsg, String cicloAlumno, String periodoAsg) {
+        if (cicloAsg == null || cicloAsg.isBlank()) {
+            return true;
+        }
+        if (cicloAlumno == null || cicloAlumno.isBlank()) {
+            return false;
+        }
+        String asg = cicloAsg.trim();
+        String al = cicloAlumno.trim();
+        if (asg.equalsIgnoreCase(al)) return true;
+
+        if (sonEquivalentes(asg, al)) {
+            return true;
+        }
+
+        String asgNorm = normalizarCiclo(asg);
+        String alNorm = normalizarCiclo(al);
+        if (asgNorm != null && alNorm != null) {
+            return asgNorm.equals(alNorm);
+        }
+
+        if (alNorm == null && periodoAsg != null && sonEquivalentes(al, periodoAsg)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    private String normalizarCiclo(String ciclo) {
+        if (ciclo == null) return null;
+        String c = ciclo.trim().toUpperCase().replace("CICLO", "").trim();
+        return switch (c) {
+            case "1", "I" -> "1";
+            case "2", "II" -> "2";
+            case "3", "III" -> "3";
+            case "4", "IV" -> "4";
+            case "5", "V" -> "5";
+            case "6", "VI" -> "6";
+            default -> null;
+        };
+    }
+
+    /**
      * Compara si dos periodos son equivalentes considerando normalización.
      */
     public boolean sonEquivalentes(String p1, String p2) {

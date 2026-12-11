@@ -41,6 +41,7 @@ export default function ListaEntrevistas() {
   const [carrerasDisponibles, setCarrerasDisponibles] = useState([])
   const [tutoresDisponibles, setTutoresDisponibles] = useState([])
   const [exportandoId, setExportandoId] = useState(null)
+  const [periodoActivo, setPeriodoActivo] = useState('')
 
   useEffect(() => {
     const params = new URLSearchParams(location.search)
@@ -87,6 +88,17 @@ export default function ListaEntrevistas() {
   useEffect(() => {
     fetchAlumnos()
   }, [fetchAlumnos])
+
+  useEffect(() => {
+    api.get('/api/v1/periodo-activo')
+      .then(res => {
+        const data = res.data?.data || res.data
+        if (data?.periodo) {
+          setPeriodoActivo(data.periodo)
+        }
+      })
+      .catch(() => {})
+  }, [])
 
   // Cargar Historial de Grupos cuando se selecciona la pestaña correspondiente (Tarea B)
   useEffect(() => {
@@ -211,7 +223,22 @@ export default function ListaEntrevistas() {
     <div style={{ maxWidth: '1100px', margin: '0 auto', padding: '16px' }}>
       <div className="smre-title-container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '16px' }}>
         <div>
-          <h1 style={{ fontSize: '24px', fontWeight: '800', color: darkMode ? '#ffffff' : '#0f172a', margin: '0 0 4px 0' }}>Evaluaciones de Tutoría</h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '4px' }}>
+            <h1 style={{ fontSize: '24px', fontWeight: '800', color: darkMode ? '#ffffff' : '#0f172a', margin: 0 }}>Evaluaciones de Tutoría</h1>
+            {periodoActivo && (
+              <span style={{
+                fontSize: '12px',
+                fontWeight: '700',
+                padding: '3px 10px',
+                borderRadius: '9999px',
+                backgroundColor: darkMode ? '#1e3a5f' : '#e0f2fe',
+                color: darkMode ? '#7dd3fc' : '#0369a1',
+                border: `1px solid ${darkMode ? '#0284c7' : '#bae6fd'}`
+              }}>
+                Periodo: {periodoActivo}
+              </span>
+            )}
+          </div>
           <p style={{ color: darkMode ? '#94a3b8' : '#64748b', fontSize: '14px', margin: 0 }}>
             {filtroVista === 'todos' ? 'Listado general de alumnos registrados en el sistema.' : 'Lista de alumnos bajo su tutoría para la evaluación de riesgo.'}
           </p>
