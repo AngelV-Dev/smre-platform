@@ -136,6 +136,22 @@ public class PeriodoAcademicoService {
     }
 
     /**
+     * Devuelve el periodo académico inmediatamente anterior:
+     * YYYY-II -> YYYY-I
+     * YYYY-I -> (YYYY-1)-II
+     */
+    public String getPeriodoAnterior(String periodo) {
+        String norm = normalizar(periodo);
+        if (norm.endsWith("-II")) {
+            return norm.substring(0, 4) + "-I";
+        } else if (norm.endsWith("-I")) {
+            int anio = Integer.parseInt(norm.substring(0, 4));
+            return (anio - 1) + "-II";
+        }
+        return norm;
+    }
+
+    /**
      * Calcula el periodo académico al que pertenece una fecha de calendario:
      * - Enero a Junio (meses 1 a 6) -> YYYY-I
      * - Julio a Diciembre (meses 7 a 12) -> YYYY-II

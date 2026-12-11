@@ -23,6 +23,9 @@ export default function EditarTutor() {
   const [form, setForm] = useState({
     nombre: '', apellido: '', telefono: '', email: ''
   })
+  const [tutorRol, setTutorRol] = useState('TUTOR')
+  const [habilitadoPeriodoActivo, setHabilitadoPeriodoActivo] = useState(true)
+  const [habilitandoPeriodo, setHabilitandoPeriodo] = useState(false)
   const [carrerasCatalogo, setCarrerasCatalogo] = useState([])
   const [periodoActivo, setPeriodoActivo] = useState('2026-II')
   const [seleccionadas, setSeleccionadas] = useState([]) // [{ especialidad, ciclo, grupo }]
@@ -86,6 +89,8 @@ export default function EditarTutor() {
           telefono: t.telefono || '',
           email: t.email || ''
         })
+        setTutorRol(t.rol || 'TUTOR')
+        setHabilitadoPeriodoActivo(t.rol === 'ADMIN' ? true : Boolean(t.habilitadoPeriodoActivo))
 
         const catalogo = resCarreras.data?.data || []
         setCarrerasCatalogo(Array.isArray(catalogo) ? catalogo : [])
@@ -202,10 +207,44 @@ export default function EditarTutor() {
           </div>
         </div>
 
-        <fieldset style={{ border: '1px solid #d1d5db', borderRadius: '10px', padding: '16px' }}>
+        <fieldset
+          disabled={tutorRol !== 'ADMIN' && !habilitadoPeriodoActivo}
+          style={{ border: '1px solid #d1d5db', borderRadius: '10px', padding: '16px', opacity: (tutorRol !== 'ADMIN' && !habilitadoPeriodoActivo) ? 0.65 : 1 }}
+        >
           <legend style={{ padding: '0 8px', fontWeight: '700', fontSize: '14px' }}>
             Carreras, ciclos y secciones asignadas — Periodo {periodoActivo}
           </legend>
+          {tutorRol !== 'ADMIN' && !habilitadoPeriodoActivo && (
+            <div style={{
+              backgroundColor: '#fffbeb', border: '1px solid #f59e0b', color: '#92400e',
+              padding: '12px 14px', borderRadius: '8px', marginBottom: '14px', fontSize: '13px',
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap'
+            }}>
+              <span>
+                Este tutor <strong>no está habilitado</strong> en el periodo activo ({periodoActivo}). Habilítalo primero para poder asignarle clases.
+              </span>
+              <button
+                type="button"
+                disabled={habilitandoPeriodo}
+                onClick={async () => {
+                  try {
+                    setHabilitandoPeriodo(true)
+                    await api.put(`/api/v1/admin/tutores/${id}/periodo-activo?habilitado=true&confirmar=false`)
+                    setHabilitadoPeriodoActivo(true)
+                    setMensaje(`Tutor habilitado en el periodo ${periodoActivo}. Ya puedes asignarle clases.`)
+                  } catch (err) {
+                    setError(err.response?.data?.message || 'No se pudo habilitar al tutor en el periodo.')
+                  } finally {
+                    setHabilitandoPeriodo(false)
+                  }
+                }}
+                className="smre-btn-primary"
+                style={{ backgroundColor: '#0284c7', padding: '6px 12px', fontSize: '12px' }}
+              >
+                {habilitandoPeriodo ? 'Habilitando...' : 'Habilitar en este periodo'}
+              </button>
+            </div>
+          )}
           <p style={{ margin: '0 0 14px', fontSize: '12px', color: '#6b7280' }}>
             Marca las casillas (Ciclo × Sección) que corresponden a este tutor en el periodo activo. Las asignaciones de periodos anteriores se mantienen intactas.
           </p>

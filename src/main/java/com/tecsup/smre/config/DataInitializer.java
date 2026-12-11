@@ -27,6 +27,7 @@ public class DataInitializer implements CommandLineRunner {
     private final EmailMatriculadoRepositoryPort emailMatriculadoRepositoryPort;
     private final CarreraService carreraService;
     private final com.tecsup.smre.common.service.PeriodoAcademicoService periodoAcademicoService;
+    private final com.tecsup.smre.user.domain.service.TutorService tutorService;
 
     public DataInitializer(UsuarioRepositoryPort usuarioRepositoryPort,
                            TutorRepositoryPort tutorRepositoryPort,
@@ -34,7 +35,8 @@ public class DataInitializer implements CommandLineRunner {
                            PasswordEncoderPort passwordEncoderPort,
                            EmailMatriculadoRepositoryPort emailMatriculadoRepositoryPort,
                            CarreraService carreraService,
-                           @org.springframework.beans.factory.annotation.Autowired(required = false) com.tecsup.smre.common.service.PeriodoAcademicoService periodoAcademicoService) {
+                           @org.springframework.beans.factory.annotation.Autowired(required = false) com.tecsup.smre.common.service.PeriodoAcademicoService periodoAcademicoService,
+                           @org.springframework.beans.factory.annotation.Autowired(required = false) com.tecsup.smre.user.domain.service.TutorService tutorService) {
         this.usuarioRepositoryPort = usuarioRepositoryPort;
         this.tutorRepositoryPort = tutorRepositoryPort;
         this.studentRepositoryPort = studentRepositoryPort;
@@ -42,6 +44,7 @@ public class DataInitializer implements CommandLineRunner {
         this.emailMatriculadoRepositoryPort = emailMatriculadoRepositoryPort;
         this.carreraService = carreraService;
         this.periodoAcademicoService = periodoAcademicoService;
+        this.tutorService = tutorService;
     }
 
     @Override
@@ -141,6 +144,11 @@ public class DataInitializer implements CommandLineRunner {
                     .grupo("B")
                     .edad(21)
                     .build());
+        }
+
+        // 5. Migración idempotente de asignaciones existentes hacia tutor_periodos
+        if (tutorService != null) {
+            tutorService.migrarDesdeAsignaciones();
         }
     }
 

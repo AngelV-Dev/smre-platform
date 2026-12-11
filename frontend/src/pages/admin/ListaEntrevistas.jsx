@@ -907,6 +907,20 @@ export default function ListaEntrevistas() {
                             SUSPENSIÓN TEMPORAL
                           </span>
                         )}
+                        {alumno.carreraTutoria && !alumno.tutorId && (
+                          <span style={{
+                            marginLeft: '8px',
+                            padding: '3px 8px',
+                            borderRadius: '12px',
+                            fontSize: '10px',
+                            fontWeight: '800',
+                            backgroundColor: '#fef2f2',
+                            color: '#b91c1c',
+                            border: '1px solid #fecaca'
+                          }}>
+                            Alumno especial sin tutor
+                          </span>
+                        )}
                       </td>
                       <td>
                         {alumno.nivelRiesgo ? (
@@ -946,7 +960,7 @@ export default function ListaEntrevistas() {
                           >
                             {exportandoId === alumno.id ? '...' : '📊 Excel'}
                           </button>)}
-                          {isAdmin && alumno.estado === 'SUSPENDIDO' && (
+                          {isAdmin && (alumno.estado === 'SUSPENDIDO' || (alumno.carreraTutoria && !alumno.tutorId)) && (
                             <button
                               onClick={() => {
                                 setAlumnoParaEspecial(alumno);
@@ -955,7 +969,7 @@ export default function ListaEntrevistas() {
                               className="smre-btn-primary"
                               style={{ padding: '6px 14px', fontSize: '12px', backgroundColor: '#d97706', borderRadius: '6px' }}
                             >
-                              Asignar como Alumno Especial
+                              {alumno.carreraTutoria && !alumno.tutorId ? 'Reasignar Alumno Especial' : 'Asignar como Alumno Especial'}
                             </button>
                           )}
                           {isTutor && alumno.estado !== 'SUSPENDIDO' && (
@@ -1012,6 +1026,20 @@ export default function ListaEntrevistas() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: `1px solid ${darkMode ? '#253652' : '#f1f5f9'}`, paddingBottom: '12px', marginBottom: '16px' }}>
                     <h3 style={{ fontSize: '16px', fontWeight: '700', color: darkMode ? '#ffffff' : '#0f172a', margin: 0 }}>
                       {alumno.nombre} {alumno.apellido || ''}
+                      {alumno.carreraTutoria && !alumno.tutorId && (
+                        <span style={{
+                          marginLeft: '8px',
+                          padding: '2px 8px',
+                          borderRadius: '10px',
+                          fontSize: '10px',
+                          fontWeight: '800',
+                          backgroundColor: '#fef2f2',
+                          color: '#b91c1c',
+                          border: '1px solid #fecaca'
+                        }}>
+                          Alumno especial sin tutor
+                        </span>
+                      )}
                     </h3>
                     <span style={{ backgroundColor: darkMode ? '#10182b' : '#f1f5f9', color: darkMode ? '#cbd5e1' : '#475569', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: '700', border: `1px solid ${darkMode ? '#253652' : '#cbd5e1'}` }}>
                       {alumno.codigo || 'S/C'}
@@ -1073,7 +1101,7 @@ export default function ListaEntrevistas() {
                     >
                       Historial
                     </button>
-                    {isAdmin && alumno.estado === 'SUSPENDIDO' && (
+                    {isAdmin && (alumno.estado === 'SUSPENDIDO' || (alumno.carreraTutoria && !alumno.tutorId)) && (
                       <button
                         onClick={() => {
                           setAlumnoParaEspecial(alumno);
@@ -1081,7 +1109,7 @@ export default function ListaEntrevistas() {
                         }}
                         style={{ padding: '5px 10px', fontSize: '11px', borderRadius: '6px', border: 'none', backgroundColor: '#d97706', color: '#fff', fontWeight: '700', cursor: 'pointer' }}
                       >
-                        Asignar como Alumno Especial
+                        {alumno.carreraTutoria && !alumno.tutorId ? 'Reasignar Alumno Especial' : 'Asignar como Alumno Especial'}
                       </button>
                     )}
                     {isAdmin && (

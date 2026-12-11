@@ -25,7 +25,7 @@ const AsignacionTutorModal = ({ isOpen, onClose, onSaved, periodoDefault = "2026
       setLoadingTutores(true);
       try {
         const [resTutores, resCarreras] = await Promise.all([
-          api.get("/api/v1/admin/tutores"),
+          api.get("/api/v1/admin/tutores?soloHabilitadosPeriodoActivo=true"),
           api.get("/api/v1/carreras"),
         ]);
         setTutores(resTutores.data.data || []);

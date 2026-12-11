@@ -11,6 +11,7 @@ import com.tecsup.smre.student.infrastructure.adapter.out.persistence.JpaAlumnoA
 import com.tecsup.smre.student.infrastructure.adapter.out.persistence.JpaAlumnoCarreraHistorialRepository;
 import com.tecsup.smre.student.infrastructure.adapter.out.persistence.JpaAlumnoRepository;
 import com.tecsup.smre.student.infrastructure.adapter.out.persistence.StudentRepositoryAdapter;
+import com.tecsup.smre.user.domain.port.out.TutorPeriodoRepositoryPort;
 import com.tecsup.smre.user.infrastructure.adapter.out.persistence.JpaTutorRepository;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -33,7 +34,8 @@ public class StudentConfig {
                                          @Lazy JpaTutorRepository jpaTutorRepository,
                                          @Lazy PeriodoAcademicoService periodoAcademicoService,
                                          @Lazy AssignmentRepositoryPort assignmentRepositoryPort,
-                                         @Lazy UsuarioRepositoryPort usuarioRepositoryPort) {
+                                         @Lazy UsuarioRepositoryPort usuarioRepositoryPort,
+                                         @Lazy TutorPeriodoRepositoryPort tutorPeriodoRepositoryPort) {
         return new StudentService(
                 studentRepositoryPort,
                 jpaAlumnoCarreraHistorialRepository,
@@ -43,7 +45,8 @@ public class StudentConfig {
                 jpaTutorRepository,
                 periodoAcademicoService,
                 assignmentRepositoryPort,
-                usuarioRepositoryPort
+                usuarioRepositoryPort,
+                tutorPeriodoRepositoryPort
         );
     }
 }

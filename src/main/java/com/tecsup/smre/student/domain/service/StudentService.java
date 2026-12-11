@@ -29,6 +29,7 @@ import com.tecsup.smre.student.infrastructure.adapter.out.persistence.AlumnoAudi
 import com.tecsup.smre.student.infrastructure.adapter.out.persistence.AlumnoCarreraHistorialEntity;
 import com.tecsup.smre.student.infrastructure.adapter.out.persistence.JpaAlumnoAuditLogRepository;
 import com.tecsup.smre.student.infrastructure.adapter.out.persistence.JpaAlumnoCarreraHistorialRepository;
+import com.tecsup.smre.user.domain.port.out.TutorPeriodoRepositoryPort;
 import com.tecsup.smre.user.infrastructure.adapter.out.persistence.JpaTutorRepository;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -53,15 +54,16 @@ public class StudentService implements ManageStudentUseCase {
     private final PeriodoAcademicoService periodoAcademicoService;
     private final AssignmentRepositoryPort assignmentRepositoryPort;
     private final UsuarioRepositoryPort usuarioRepositoryPort;
+    private final TutorPeriodoRepositoryPort tutorPeriodoRepositoryPort;
 
     public StudentService(StudentRepositoryPort studentRepositoryPort) {
-        this(studentRepositoryPort, null, null, null, null, null, null, null, null);
+        this(studentRepositoryPort, null, null, null, null, null, null, null, null, null);
     }
 
     public StudentService(StudentRepositoryPort studentRepositoryPort,
                           JpaAlumnoCarreraHistorialRepository carreraHistorialRepository,
                           JpaAlumnoAuditLogRepository auditLogRepository) {
-        this(studentRepositoryPort, carreraHistorialRepository, auditLogRepository, null, null, null, null, null, null);
+        this(studentRepositoryPort, carreraHistorialRepository, auditLogRepository, null, null, null, null, null, null, null);
     }
 
     public StudentService(StudentRepositoryPort studentRepositoryPort,
@@ -71,7 +73,7 @@ public class StudentService implements ManageStudentUseCase {
                           AsignacionJpaRepository asignacionJpaRepository,
                           JpaTutorRepository jpaTutorRepository) {
         this(studentRepositoryPort, carreraHistorialRepository, auditLogRepository,
-                entrevistaJpaRepository, asignacionJpaRepository, jpaTutorRepository, null, null, null);
+                entrevistaJpaRepository, asignacionJpaRepository, jpaTutorRepository, null, null, null, null);
     }
 
     public StudentService(StudentRepositoryPort studentRepositoryPort,
@@ -83,6 +85,21 @@ public class StudentService implements ManageStudentUseCase {
                           PeriodoAcademicoService periodoAcademicoService,
                           AssignmentRepositoryPort assignmentRepositoryPort,
                           UsuarioRepositoryPort usuarioRepositoryPort) {
+        this(studentRepositoryPort, carreraHistorialRepository, auditLogRepository,
+                entrevistaJpaRepository, asignacionJpaRepository, jpaTutorRepository,
+                periodoAcademicoService, assignmentRepositoryPort, usuarioRepositoryPort, null);
+    }
+
+    public StudentService(StudentRepositoryPort studentRepositoryPort,
+                          JpaAlumnoCarreraHistorialRepository carreraHistorialRepository,
+                          JpaAlumnoAuditLogRepository auditLogRepository,
+                          EntrevistaJpaRepository entrevistaJpaRepository,
+                          AsignacionJpaRepository asignacionJpaRepository,
+                          JpaTutorRepository jpaTutorRepository,
+                          PeriodoAcademicoService periodoAcademicoService,
+                          AssignmentRepositoryPort assignmentRepositoryPort,
+                          UsuarioRepositoryPort usuarioRepositoryPort,
+                          TutorPeriodoRepositoryPort tutorPeriodoRepositoryPort) {
         this.studentRepositoryPort = studentRepositoryPort;
         this.carreraHistorialRepository = carreraHistorialRepository;
         this.auditLogRepository = auditLogRepository;
@@ -92,6 +109,7 @@ public class StudentService implements ManageStudentUseCase {
         this.periodoAcademicoService = periodoAcademicoService != null ? periodoAcademicoService : new PeriodoAcademicoService();
         this.assignmentRepositoryPort = assignmentRepositoryPort;
         this.usuarioRepositoryPort = usuarioRepositoryPort;
+        this.tutorPeriodoRepositoryPort = tutorPeriodoRepositoryPort;
     }
 
     @Override
@@ -177,6 +195,9 @@ public class StudentService implements ManageStudentUseCase {
 
     private boolean esAlumnoVisible(Alumno alumno, List<Assignment> todasAsignaciones, TutorContext tutorCtx) {
         if (tutorCtx != null && tutorCtx.esTutorPuro) {
+            if (!tutorCtx.habilitadoPeriodoActivo) {
+                return false;
+            }
             return periodoAcademicoService.alumnoEsVisibleParaTutor(
                     alumno, tutorCtx.asignacionesTutor, tutorCtx.usuarioId, tutorCtx.tutorEntityId);
         }
@@ -210,16 +231,23 @@ public class StudentService implements ManageStudentUseCase {
                         .orElse(null)
                 : null;
 
+        boolean habilitadoPeriodoActivo = true;
+        if (tutorPeriodoRepositoryPort != null && tutorEntityId != null) {
+            String periodoActivo = periodoAcademicoService.getPeriodoActivo();
+            habilitadoPeriodoActivo = tutorPeriodoRepositoryPort.findByTutorId(tutorEntityId).stream()
+                    .anyMatch(tp -> tp.isHabilitado() && periodoAcademicoService.sonEquivalentes(tp.getPeriodo(), periodoActivo));
+        }
+
         List<Assignment> asignacionesTutor = todasAsignaciones.stream()
                 .filter(asg -> asg.getTutorId() != null &&
                         ((usuarioId != null && asg.getTutorId().equals(usuarioId))
                                 || (tutorEntityId != null && asg.getTutorId().equals(tutorEntityId))))
                 .toList();
 
-        return new TutorContext(true, usuarioId, tutorEntityId, asignacionesTutor);
+        return new TutorContext(true, usuarioId, tutorEntityId, habilitadoPeriodoActivo, asignacionesTutor);
     }
 
-    private record TutorContext(boolean esTutorPuro, Long usuarioId, Long tutorEntityId, List<Assignment> asignacionesTutor) {}
+    private record TutorContext(boolean esTutorPuro, Long usuarioId, Long tutorEntityId, boolean habilitadoPeriodoActivo, List<Assignment> asignacionesTutor) {}
 
     @Override
     public StudentResponse corregir(Long id, CorregirAlumnoRequest request, Usuario solicitante) {
@@ -775,7 +803,9 @@ public class StudentService implements ManageStudentUseCase {
                 }
             } catch (Exception ignored) {}
         }
-        if (tutorNombre == null && asignacionJpaRepository != null) {
+        boolean esEspecialSinTutor = alumno.getCarreraTutoria() != null && !alumno.getCarreraTutoria().trim().isEmpty()
+                && tutorId == null;
+        if (tutorNombre == null && !esEspecialSinTutor && asignacionJpaRepository != null) {
             try {
                 List<AsignacionEntity> asigs = asignacionJpaRepository.findAll();
                 for (AsignacionEntity as : asigs) {

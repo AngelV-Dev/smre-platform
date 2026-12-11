@@ -20,6 +20,7 @@ import com.tecsup.smre.interview.infrastructure.adapter.out.EntrevistaJpaReposit
 import com.tecsup.smre.student.domain.model.Alumno;
 import com.tecsup.smre.student.domain.port.out.StudentRepositoryPort;
 import com.tecsup.smre.user.domain.model.Tutor;
+import com.tecsup.smre.user.domain.port.out.TutorPeriodoRepositoryPort;
 import com.tecsup.smre.user.domain.port.out.TutorRepositoryPort;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -43,15 +44,26 @@ public class AsignacionService implements
     private final UsuarioRepositoryPort usuarioRepositoryPort;
     private final StudentRepositoryPort studentRepositoryPort;
     private final EntrevistaJpaRepository entrevistaJpaRepository;
+    private final TutorPeriodoRepositoryPort tutorPeriodoRepositoryPort;
 
     public AsignacionService(AssignmentRepositoryPort repositoryPort, TutorRepositoryPort tutorRepositoryPort) {
-        this(repositoryPort, tutorRepositoryPort, null, null, null, null);
+        this(repositoryPort, tutorRepositoryPort, null, null, null, null, null);
     }
 
     public AsignacionService(AssignmentRepositoryPort repositoryPort,
                              TutorRepositoryPort tutorRepositoryPort,
                              PeriodoAcademicoService periodoAcademicoService) {
-        this(repositoryPort, tutorRepositoryPort, periodoAcademicoService, null, null, null);
+        this(repositoryPort, tutorRepositoryPort, periodoAcademicoService, null, null, null, null);
+    }
+
+    public AsignacionService(AssignmentRepositoryPort repositoryPort,
+                             TutorRepositoryPort tutorRepositoryPort,
+                             PeriodoAcademicoService periodoAcademicoService,
+                             UsuarioRepositoryPort usuarioRepositoryPort,
+                             StudentRepositoryPort studentRepositoryPort,
+                             EntrevistaJpaRepository entrevistaJpaRepository) {
+        this(repositoryPort, tutorRepositoryPort, periodoAcademicoService, usuarioRepositoryPort,
+                studentRepositoryPort, entrevistaJpaRepository, null);
     }
 
     @Autowired
@@ -60,13 +72,15 @@ public class AsignacionService implements
                              @Autowired(required = false) PeriodoAcademicoService periodoAcademicoService,
                              @Autowired(required = false) UsuarioRepositoryPort usuarioRepositoryPort,
                              @Autowired(required = false) StudentRepositoryPort studentRepositoryPort,
-                             @Autowired(required = false) EntrevistaJpaRepository entrevistaJpaRepository) {
+                             @Autowired(required = false) EntrevistaJpaRepository entrevistaJpaRepository,
+                             @Autowired(required = false) TutorPeriodoRepositoryPort tutorPeriodoRepositoryPort) {
         this.repositoryPort = repositoryPort;
         this.tutorRepositoryPort = tutorRepositoryPort;
         this.periodoAcademicoService = periodoAcademicoService != null ? periodoAcademicoService : new PeriodoAcademicoService();
         this.usuarioRepositoryPort = usuarioRepositoryPort;
         this.studentRepositoryPort = studentRepositoryPort;
         this.entrevistaJpaRepository = entrevistaJpaRepository;
+        this.tutorPeriodoRepositoryPort = tutorPeriodoRepositoryPort;
     }
 
     @Override
@@ -76,6 +90,7 @@ public class AsignacionService implements
                         "No existe el tutor con id: " + request.getTutorId()));
 
         String periodoNormalizado = periodoAcademicoService.normalizar(request.getPeriodo());
+        validarTutorHabilitadoEnPeriodo(tutor, periodoNormalizado);
         String grupoNorm = request.getGrupo() != null ? request.getGrupo().trim().toUpperCase() : "";
         String seccionesNorm = (request.getSecciones() != null && !request.getSecciones().isBlank())
                 ? request.getSecciones().trim().toUpperCase()
@@ -120,6 +135,7 @@ public class AsignacionService implements
                 .orElseThrow(() -> new ResourceNotFoundException("No existe el tutor con id: " + tutorId));
         Long usuarioId = resolverUsuarioId(tutor.getEmail());
         String periodoActivo = periodoAcademicoService.getPeriodoActivo();
+        validarTutorHabilitadoEnPeriodo(tutor, periodoActivo);
 
         return repositoryPort.findAll().stream()
                 .filter(a -> periodoAcademicoService.sonEquivalentes(a.getPeriodo(), periodoActivo))
@@ -135,6 +151,7 @@ public class AsignacionService implements
                 .orElseThrow(() -> new ResourceNotFoundException("No existe el tutor con id: " + tutorId));
         Long usuarioId = resolverUsuarioId(tutor.getEmail());
         String periodoActivo = periodoAcademicoService.getPeriodoActivo();
+        validarTutorHabilitadoEnPeriodo(tutor, periodoActivo);
 
         List<SincronizarAsignacionesRequest.ItemAsignacion> items = request != null && request.getItems() != null
                 ? request.getItems()
@@ -205,6 +222,20 @@ public class AsignacionService implements
     @Override
     public void eliminar(Long id) {
         repositoryPort.deleteById(id);
+    }
+
+    private void validarTutorHabilitadoEnPeriodo(Tutor tutor, String periodo) {
+        if (tutorPeriodoRepositoryPort == null || tutor == null) return;
+        if (tutor.getRol() == com.tecsup.smre.auth.domain.model.Role.ADMIN) return;
+        String periodoNorm = periodoAcademicoService.normalizar(periodo);
+        boolean habilitado = tutorPeriodoRepositoryPort.findByTutorId(tutor.getId()).stream()
+                .anyMatch(tp -> tp.isHabilitado() && periodoAcademicoService.sonEquivalentes(tp.getPeriodo(), periodoNorm));
+        if (!habilitado) {
+            String nombre = ((tutor.getNombre() != null ? tutor.getNombre() : "") + " " +
+                    (tutor.getApellido() != null ? tutor.getApellido() : "")).trim();
+            throw new BadRequestException("El tutor " + nombre + " no está habilitado en el periodo " + periodoNorm +
+                    ". Habilítalo primero en Lista de Tutores.");
+        }
     }
 
     private Long resolverUsuarioId(String email) {

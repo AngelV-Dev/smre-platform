@@ -21,4 +21,6 @@ public class TutorResponse {
     private boolean activo;
     private List<String> carreras;
     private boolean carrerasConfiguradas;
+    private boolean habilitadoPeriodoActivo;
+    private String periodoActivoEvaluado;
 }
