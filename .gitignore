@@ -41,3 +41,5 @@ application-local.properties
 
 # MacOS
 .DS_Store
+# CSV de prueba locales
+alumnos_*.csv
