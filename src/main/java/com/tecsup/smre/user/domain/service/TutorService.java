@@ -468,6 +468,32 @@ public class TutorService implements TutorUseCase {
         return creados;
     }
 
+    @Transactional
+    public void asegurarHabilitacionEnPeriodoActivo(String email) {
+        if (tutorPeriodoRepositoryPort == null || email == null || email.isBlank()) {
+            return;
+        }
+        Tutor tutor = tutorRepositoryPort.findAll().stream()
+                .filter(t -> t.getEmail() != null && t.getEmail().equalsIgnoreCase(email.trim()))
+                .findFirst()
+                .orElse(null);
+        if (tutor == null || tutor.getId() == null || tutor.getRol() == Role.ADMIN) {
+            return;
+        }
+        String periodoActivo = periodoAcademicoService.normalizar(periodoAcademicoService.getPeriodoActivo());
+        boolean yaExiste = tutorPeriodoRepositoryPort.findByTutorId(tutor.getId()).stream()
+                .anyMatch(tp -> periodoAcademicoService.sonEquivalentes(tp.getPeriodo(), periodoActivo));
+        if (!yaExiste) {
+            tutorPeriodoRepositoryPort.save(TutorPeriodo.builder()
+                    .tutorId(tutor.getId())
+                    .periodo(periodoActivo)
+                    .habilitado(true)
+                    .build());
+            registrarPeriodoLog(tutor, periodoActivo, "HABILITADO", "SISTEMA",
+                    "Habilitación inicial en periodo activo " + periodoActivo);
+        }
+    }
+
     private Tutor resolverTutorDeAsignacion(Long rawTutorId, List<Tutor> tutores) {
         for (Tutor t : tutores) {
             if (t.getId() != null && t.getId().equals(rawTutorId)) {

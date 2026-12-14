@@ -6,7 +6,6 @@ import com.tecsup.smre.auth.domain.model.Usuario;
 import com.tecsup.smre.auth.domain.port.out.EmailMatriculadoRepositoryPort;
 import com.tecsup.smre.auth.domain.port.out.UsuarioRepositoryPort;
 import com.tecsup.smre.career.domain.service.CarreraService;
-import com.tecsup.smre.student.domain.model.Alumno;
 import com.tecsup.smre.student.domain.port.out.StudentRepositoryPort;
 import com.tecsup.smre.user.domain.model.Tutor;
 import com.tecsup.smre.user.domain.port.out.PasswordEncoderPort;
@@ -16,6 +15,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.UUID;
 
 @Component
 public class DataInitializer implements CommandLineRunner {
@@ -53,57 +53,19 @@ public class DataInitializer implements CommandLineRunner {
             periodoAcademicoService.getPeriodoActivo(); // Inicializa 2026-II si no existe
         }
 
-        String passAdmin = passwordEncoderPort.encode("admin123");
-        String passTutor = passwordEncoderPort.encode("tutor123");
-
-        // 0. Inicializar matrícula de correos permitidos
-        matricularEmailSiNoExiste("admin@tecsup.edu.pe");
-        matricularEmailSiNoExiste("tutor@tecsup.edu.pe");
+        // 0. Inicializar matrícula de correo permitido (solo Karina Salas)
         matricularEmailSiNoExiste("ksalas@tecsup.edu.pe");
 
         // 0.1 Inicializar Carreras por defecto con su duración en ciclos (4 o 6 ciclos)
         inicializarCarreras();
 
-        // 1. Crear Administrador por defecto si no existe
-        if (usuarioRepositoryPort.findByEmail("admin@tecsup.edu.pe").isEmpty()) {
-            usuarioRepositoryPort.save(Usuario.builder()
-                    .nombre("Administrador Principal")
-                    .email("admin@tecsup.edu.pe")
-                    .password(passAdmin)
-                    .rol(Role.ADMIN)
-                    .activo(true)
-                    .build());
-        }
-
-        // 2. Crear Tutor por defecto si no existe
-        if (usuarioRepositoryPort.findByEmail("tutor@tecsup.edu.pe").isEmpty()) {
-            usuarioRepositoryPort.save(Usuario.builder()
-                    .nombre("Juan Perez")
-                    .email("tutor@tecsup.edu.pe")
-                    .password(passTutor)
-                    .rol(Role.TUTOR)
-                    .activo(true)
-                    .build());
-        }
-
-        if (!tutorRepositoryPort.existsByEmail("tutor@tecsup.edu.pe")) {
-            tutorRepositoryPort.save(Tutor.builder()
-                    .nombre("Juan")
-                    .apellido("Perez")
-                    .email("tutor@tecsup.edu.pe")
-                    .password(passTutor)
-                    .telefono("987654321")
-                    .rol(Role.TUTOR)
-                    .activo(true)
-                    .build());
-        }
-
-        // 3. Crear usuario ksalas@tecsup.edu.pe con roles ADMIN y TUTOR
+        // 1. Crear cuenta de Karina Salas (ADMIN_TUTOR) si no existe (login vía Google OAuth2)
+        String randomPass = passwordEncoderPort.encode(UUID.randomUUID().toString());
         if (usuarioRepositoryPort.findByEmail("ksalas@tecsup.edu.pe").isEmpty()) {
             usuarioRepositoryPort.save(Usuario.builder()
-                    .nombre("Katherine Salas")
+                    .nombre("Karina Salas")
                     .email("ksalas@tecsup.edu.pe")
-                    .password(passAdmin)
+                    .password(randomPass)
                     .rol(Role.ADMIN_TUTOR)
                     .activo(true)
                     .build());
@@ -111,44 +73,20 @@ public class DataInitializer implements CommandLineRunner {
 
         if (!tutorRepositoryPort.existsByEmail("ksalas@tecsup.edu.pe")) {
             tutorRepositoryPort.save(Tutor.builder()
-                    .nombre("Katherine")
+                    .nombre("Karina")
                     .apellido("Salas")
                     .email("ksalas@tecsup.edu.pe")
-                    .password(passAdmin)
+                    .password(randomPass)
                     .telefono("999888777")
                     .rol(Role.ADMIN_TUTOR)
                     .activo(true)
                     .build());
         }
 
-        // 4. Crear Alumnos de prueba si la lista está vacía
-        if (studentRepositoryPort.findAll().isEmpty()) {
-            studentRepositoryPort.save(Alumno.builder()
-                    .codigo("ALU001")
-                    .nombre("Carlos")
-                    .apellido("Mendoza")
-                    .email("carlos.mendoza@tecsup.edu.pe")
-                    .carrera("Diseño y Desarrollo de Software")
-                    .semestre("IV")
-                    .grupo("A")
-                    .edad(20)
-                    .build());
-
-            studentRepositoryPort.save(Alumno.builder()
-                    .codigo("ALU002")
-                    .nombre("Maria")
-                    .apellido("Lopez")
-                    .email("maria.lopez@tecsup.edu.pe")
-                    .carrera("Administración de Redes y Comunicaciones")
-                    .semestre("IV")
-                    .grupo("B")
-                    .edad(21)
-                    .build());
-        }
-
-        // 5. Migración idempotente de asignaciones existentes hacia tutor_periodos
+        // 2. Migración idempotente de asignaciones existentes y habilitación de Karina en periodo activo
         if (tutorService != null) {
             tutorService.migrarDesdeAsignaciones();
+            tutorService.asegurarHabilitacionEnPeriodoActivo("ksalas@tecsup.edu.pe");
         }
     }
 
