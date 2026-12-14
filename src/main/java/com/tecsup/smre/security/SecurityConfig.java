@@ -1,6 +1,7 @@
 package com.tecsup.smre.security;
 
 import com.tecsup.smre.auth.domain.port.out.PasswordEncoderPort;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -27,6 +28,9 @@ public class SecurityConfig {
     private final JwtTokenProvider tokenProvider;
     private final CustomUserDetailsService customUserDetailsService;
     private final OAuth2LoginSuccessHandler oAuth2LoginSuccessHandler;
+
+    @Value("${app.frontend-url:http://localhost:5173}")
+    private String frontendUrl;
 
     public SecurityConfig(JwtTokenProvider tokenProvider,
                            CustomUserDetailsService customUserDetailsService,
@@ -107,6 +111,9 @@ public class SecurityConfig {
             )
             .oauth2Login(oauth2 -> oauth2
                 .successHandler(oAuth2LoginSuccessHandler)
+                .failureHandler((request, response, exception) ->
+                    response.sendRedirect(frontendUrl + "/login?error=sesion_invalida")
+                )
             );
 
         http.addFilterBefore(jwtAuthenticationFilter(), UsernamePasswordAuthenticationFilter.class);

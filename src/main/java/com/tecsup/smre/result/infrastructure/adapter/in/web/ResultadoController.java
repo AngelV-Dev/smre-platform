@@ -76,7 +76,7 @@ public class ResultadoController {
     }
 
     @GetMapping("/api/entrevistas/alumno/{alumnoId}/exportar-excel")
-    @PreAuthorize("hasAnyRole('ADMIN', 'ADMIN_TUTOR', 'TUTOR')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ADMIN_TUTOR')")
     public ResponseEntity<byte[]> exportarHistorialAlumno(
             @PathVariable Long alumnoId,
             @AuthenticationPrincipal UserPrincipal principal) {

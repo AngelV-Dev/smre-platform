@@ -103,7 +103,7 @@ export default function NuevaEntrevista() {
         setEdad(resAlumno.data.data.edad || '')
       } catch (err) {
         console.error(err)
-        setError('No se pudo cargar la información para la entrevista.')
+        setError(err.response?.data?.message || 'No tienes acceso a este alumno o no pertenece a tus grupos asignados en el periodo activo.')
       } finally {
         setLoading(false)
       }
@@ -175,6 +175,22 @@ export default function NuevaEntrevista() {
     return (
       <div className="flex justify-center items-center py-12">
         <span className="text-gray-500 font-medium">Cargando datos de la evaluación...</span>
+      </div>
+    )
+  }
+
+  if (!alumno && error) {
+    return (
+      <div style={{ maxWidth: '600px', margin: '40px auto', padding: '28px', textAlign: 'center', backgroundColor: '#fef2f2', border: '1px solid #fca5a5', borderRadius: '12px' }}>
+        <h3 style={{ color: '#b91c1c', marginBottom: '12px', fontSize: '18px', fontWeight: 'bold' }}>Acceso Denegado</h3>
+        <p style={{ color: '#7f1d1d', fontSize: '14px', marginBottom: '20px' }}>{error}</p>
+        <button
+          type="button"
+          onClick={() => navigate('/admin/entrevistas')}
+          style={{ backgroundColor: '#0284c7', color: '#fff', border: 'none', padding: '10px 20px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '14px' }}
+        >
+          Volver a Mis Alumnos
+        </button>
       </div>
     )
   }

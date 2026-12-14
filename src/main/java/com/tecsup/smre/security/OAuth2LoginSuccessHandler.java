@@ -1,6 +1,7 @@
 package com.tecsup.smre.security;
 
 import com.tecsup.smre.auth.domain.model.Usuario;
+import com.tecsup.smre.auth.domain.port.out.EmailMatriculadoRepositoryPort;
 import com.tecsup.smre.auth.domain.port.out.UsuarioRepositoryPort;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -21,14 +22,17 @@ import java.util.Optional;
 public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
 
     private final UsuarioRepositoryPort usuarioRepositoryPort;
+    private final EmailMatriculadoRepositoryPort emailMatriculadoRepositoryPort;
     private final JwtTokenProvider jwtTokenProvider;
 
     @Value("${app.frontend-url:http://localhost:5173}")
     private String frontendUrl;
 
     public OAuth2LoginSuccessHandler(UsuarioRepositoryPort usuarioRepositoryPort,
+                                      EmailMatriculadoRepositoryPort emailMatriculadoRepositoryPort,
                                       JwtTokenProvider jwtTokenProvider) {
         this.usuarioRepositoryPort = usuarioRepositoryPort;
+        this.emailMatriculadoRepositoryPort = emailMatriculadoRepositoryPort;
         this.jwtTokenProvider = jwtTokenProvider;
     }
 
@@ -37,27 +41,52 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
                                          Authentication authentication) throws IOException {
 
         OAuth2User oauthUser = (OAuth2User) authentication.getPrincipal();
-        String email = oauthUser.getAttribute("email");
+        String rawEmail = oauthUser.getAttribute("email");
 
-        log.info("Login con Google recibido para el correo: {}", email);
+        log.info("Login con Google recibido para el correo: {}", rawEmail);
 
-        if (email == null || !email.endsWith("@tecsup.edu.pe")) {
+        if (rawEmail == null || rawEmail.isBlank()) {
+            redirectWithError(response, "token_faltante");
+            return;
+        }
+
+        String email = rawEmail.trim().toLowerCase();
+
+        // 1. Validar dominio institucional
+        if (!email.endsWith("@tecsup.edu.pe")) {
+            log.warn("Intento de login con dominio no permitido: {}", email);
             redirectWithError(response, "dominio_no_autorizado");
             return;
         }
 
+        // 2. Validar que el correo esté matriculado en la tabla emails_matriculados
+        if (emailMatriculadoRepositoryPort != null && !emailMatriculadoRepositoryPort.existsByEmail(email)) {
+            log.warn("Correo no matriculado en emails_matriculados: {}", email);
+            redirectWithError(response, "correo_no_matriculado");
+            return;
+        }
+
+        // 3. Validar que tenga un perfil creado en la tabla usuarios
         Optional<Usuario> usuarioOpt = usuarioRepositoryPort.findByEmail(email);
 
         if (usuarioOpt.isEmpty()) {
-            // No se crea cuenta automática: un admin debe registrarlo antes
+            log.warn("Correo institucional no tiene perfil registrado en el sistema: {}", email);
             redirectWithError(response, "usuario_no_registrado");
             return;
         }
 
         Usuario usuario = usuarioOpt.get();
 
+        // 4. Validar que el perfil esté activo
         if (!usuario.isActivo()) {
+            log.warn("Usuario inactivo intentó acceder: {}", email);
             redirectWithError(response, "usuario_inactivo");
+            return;
+        }
+
+        if (usuario.getRol() == null) {
+            log.warn("Usuario {} no tiene rol asignado", email);
+            redirectWithError(response, "usuario_no_registrado");
             return;
         }
 

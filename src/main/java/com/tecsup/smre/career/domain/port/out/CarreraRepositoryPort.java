@@ -11,4 +11,5 @@ public interface CarreraRepositoryPort {
     Optional<Carrera> findByNombre(String nombre);
     Carrera save(Carrera carrera);
     boolean existsByNombre(String nombre);
+    void deleteById(Long id);
 }

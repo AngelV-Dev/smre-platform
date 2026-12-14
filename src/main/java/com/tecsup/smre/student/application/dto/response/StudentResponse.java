@@ -22,5 +22,9 @@ public class StudentResponse {
     private Long tutorId;
     private String tutorNombre;
     private String nivelRiesgo;
+    private String carreraReal;
+    private String carreraTutoria;
+    private String cicloTutoria;
+    private String seccionTutoria;
     private com.tecsup.smre.student.domain.model.EstadoAlumno estado;
 }

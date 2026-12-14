@@ -44,17 +44,20 @@ public class EntrevistaService implements GetAlumnosTutorUseCase, IniciarEntrevi
     private final UsuarioRepositoryPort usuarioRepositoryPort;
     private final AssignmentRepositoryPort assignmentRepositoryPort;
     private final TutorRepositoryPort tutorRepositoryPort;
+    private final com.tecsup.smre.common.service.PeriodoAcademicoService periodoAcademicoService;
 
     public EntrevistaService(EntrevistaRepositoryPort entrevistaRepositoryPort,
                              StudentRepositoryPort studentRepositoryPort,
                              UsuarioRepositoryPort usuarioRepositoryPort,
                              AssignmentRepositoryPort assignmentRepositoryPort,
-                             TutorRepositoryPort tutorRepositoryPort) {
+                             TutorRepositoryPort tutorRepositoryPort,
+                             @org.springframework.beans.factory.annotation.Autowired(required = false) com.tecsup.smre.common.service.PeriodoAcademicoService periodoAcademicoService) {
         this.entrevistaRepositoryPort = entrevistaRepositoryPort;
         this.studentRepositoryPort = studentRepositoryPort;
         this.usuarioRepositoryPort = usuarioRepositoryPort;
         this.assignmentRepositoryPort = assignmentRepositoryPort;
         this.tutorRepositoryPort = tutorRepositoryPort;
+        this.periodoAcademicoService = periodoAcademicoService != null ? periodoAcademicoService : new com.tecsup.smre.common.service.PeriodoAcademicoService();
     }
 
     private String getTutorEmailAutenticado() {
@@ -68,7 +71,7 @@ public class EntrevistaService implements GetAlumnosTutorUseCase, IniciarEntrevi
     }
 
     /**
-     * Resuelve los identificadores válidos para el tutor autenticado
+     * Resuelve los identificadores vÃ¡lidos para el tutor autenticado
      * tanto en la tabla usuarios como en la tabla tutores.
      */
     private Long obtenerTutorEntityId(String email) {
@@ -93,34 +96,18 @@ public class EntrevistaService implements GetAlumnosTutorUseCase, IniciarEntrevi
     }
 
     /**
-     * Filtro compartido: filtra alumnos que pertenecen al tutor (por asignación directa tutorId
-     * o por coincidencia de periodo/semestre, carrera y grupo con sus asignaciones).
+     * Filtro del tutor: delega en PeriodoAcademicoService.alumnoEsVisibleParaTutor
+     * (periodo activo, carrera, ciclo y grupo o Alumno Especial asignado a tutor_id).
      */
     private List<Alumno> filtrarAlumnosTutor(List<Assignment> assignments, Long usuarioId, Long entityId) {
-        Tutor tutor = tutorRepositoryPort.findAll().stream()
-                .filter(candidate -> candidate.getEmail() != null
-                        && candidate.getEmail().equalsIgnoreCase(getTutorEmailAutenticado()))
-                .findFirst()
-                .orElse(null);
-
         return studentRepositoryPort.findAll().stream()
                 .filter(alumno -> alumno.getEstado() == null || alumno.getEstado() == EstadoAlumno.ACTIVO)
-                .filter(alumno -> {
-                    if (tutor != null && tutor.isCarrerasConfiguradas()) {
-                        List<String> carreras = tutor.getCarreras() == null ? List.of() : tutor.getCarreras();
-                        return alumno.getCarrera() != null && carreras.stream()
-                                .filter(Objects::nonNull)
-                                .anyMatch(carrera -> carrera.equalsIgnoreCase(alumno.getCarrera()));
-                    }
-                    return (alumno.getTutorId() != null &&
-                                    (alumno.getTutorId().equals(usuarioId) || (entityId != null && alumno.getTutorId().equals(entityId))))
-                            || assignments.stream().anyMatch(asg ->
-                                    (alumno.getSemestre() != null && alumno.getSemestre().equalsIgnoreCase(asg.getPeriodo())) &&
-                                    (alumno.getCarrera() != null && alumno.getCarrera().equalsIgnoreCase(asg.getEspecialidad())) &&
-                                    (alumno.getGrupo() != null && alumno.getGrupo().equalsIgnoreCase(asg.getGrupo()))
-                            );
-                })
+                .filter(alumno -> periodoAcademicoService.alumnoEsVisibleParaTutor(alumno, assignments, usuarioId, entityId))
                 .collect(Collectors.toList());
+    }
+
+    private boolean coincideAlumnoConAsignacion(Alumno alumno, Assignment asg, String periodoActual) {
+        return periodoAcademicoService.coincideAlumnoConAsignacion(alumno, asg, periodoActual);
     }
 
     @Override
@@ -137,7 +124,7 @@ public class EntrevistaService implements GetAlumnosTutorUseCase, IniciarEntrevi
             List<Entrevista> entrevistas = new java.util.ArrayList<>(entrevistaRepositoryPort.findByAlumnoId(alumno.getId().toString()));
             NivelRiesgo riesgo = null;
             if (entrevistas != null && !entrevistas.isEmpty()) {
-                // Si un alumno tiene varias entrevistas, se toma estrictamente la más reciente
+                // Si un alumno tiene varias entrevistas, se toma estrictamente la mÃ¡s reciente
                 entrevistas.sort(Comparator.comparing(Entrevista::getFecha, Comparator.nullsLast(Comparator.naturalOrder())));
                 riesgo = entrevistas.get(entrevistas.size() - 1).getNivelRiesgo();
             }
@@ -176,7 +163,7 @@ public class EntrevistaService implements GetAlumnosTutorUseCase, IniciarEntrevi
 
         if (periodo != null && !periodo.trim().isEmpty()) {
             asignaciones = asignaciones.stream()
-                    .filter(a -> a.getPeriodo() != null && a.getPeriodo().equalsIgnoreCase(periodo.trim()))
+                    .filter(a -> periodoAcademicoService.sonEquivalentes(a.getPeriodo(), periodo))
                     .collect(Collectors.toList());
         }
 
@@ -187,14 +174,12 @@ public class EntrevistaService implements GetAlumnosTutorUseCase, IniciarEntrevi
             // Filtrar alumnos que coinciden hoy con este grupo específico
             List<Alumno> alumnosGrupo = todosAlumnos.stream()
                     .filter(al -> al.getEstado() == null || al.getEstado() == EstadoAlumno.ACTIVO)
-                    .filter(al -> (al.getSemestre() != null && al.getSemestre().equalsIgnoreCase(asg.getPeriodo())) &&
-                                  (al.getCarrera() != null && al.getCarrera().equalsIgnoreCase(asg.getEspecialidad())) &&
-                                  (al.getGrupo() != null && al.getGrupo().equalsIgnoreCase(asg.getGrupo())))
+                    .filter(al -> periodoAcademicoService.coincideAlumnoConAsignacion(al, asg, asg.getPeriodo()))
                     .collect(Collectors.toList());
 
             int totalAlumnos = alumnosGrupo.size();
 
-            // Definición explícita: "entrevista completada" = alumno del grupo con al menos 1 entrevista registrada
+            // DefiniciÃ³n explÃ­cita: "entrevista completada" = alumno del grupo con al menos 1 entrevista registrada
             long entrevistasCompletadas = alumnosGrupo.stream()
                     .filter(al -> {
                         List<Entrevista> ent = new java.util.ArrayList<>(entrevistaRepositoryPort.findByAlumnoId(al.getId().toString()));
@@ -243,7 +228,7 @@ public class EntrevistaService implements GetAlumnosTutorUseCase, IniciarEntrevi
             List<Entrevista> entrevistas = new java.util.ArrayList<>(entrevistaRepositoryPort.findByAlumnoId(al.getId().toString()));
             if (entrevistas != null && !entrevistas.isEmpty()) {
                 evaluadosCount++;
-                // REGLA CLAVE: Si un alumno tiene varias entrevistas, se usa estrictamente la más reciente
+                // REGLA CLAVE: Si un alumno tiene varias entrevistas, se usa estrictamente la mÃ¡s reciente
                 entrevistas.sort(Comparator.comparing(Entrevista::getFecha, Comparator.nullsLast(Comparator.naturalOrder())));
                 Entrevista masReciente = entrevistas.get(entrevistas.size() - 1);
                 NivelRiesgo riesgo = masReciente.getNivelRiesgo();
@@ -260,15 +245,18 @@ public class EntrevistaService implements GetAlumnosTutorUseCase, IniciarEntrevi
 
         int pendientesCount = totalAlumnos - evaluadosCount;
 
-        // Desglose por grupo
+        // Desglose por grupo (solo asignaciones del periodo activo)
         List<EstadisticasTutorResponse.GrupoEstadisticaDto> gruposDto = new ArrayList<>();
+        String periodoActual = periodoAcademicoService.getPeriodoActual();
 
-        for (Assignment asg : assignments) {
+        List<Assignment> asignacionesPeriodo = (assignments == null ? List.<Assignment>of() : assignments).stream()
+                .filter(asg -> periodoAcademicoService.sonEquivalentes(asg.getPeriodo(), periodoActual))
+                .toList();
+
+        for (Assignment asg : asignacionesPeriodo) {
             List<Alumno> alumnosGrupo = todosAlumnos.stream()
                     .filter(al -> al.getEstado() == null || al.getEstado() == EstadoAlumno.ACTIVO)
-                    .filter(al -> (al.getSemestre() != null && al.getSemestre().equalsIgnoreCase(asg.getPeriodo())) &&
-                                  (al.getCarrera() != null && al.getCarrera().equalsIgnoreCase(asg.getEspecialidad())) &&
-                                  (al.getGrupo() != null && al.getGrupo().equalsIgnoreCase(asg.getGrupo())))
+                    .filter(al -> coincideAlumnoConAsignacion(al, asg, periodoActual))
                     .collect(Collectors.toList());
 
             int totalGrupo = alumnosGrupo.size();
@@ -380,37 +368,17 @@ public class EntrevistaService implements GetAlumnosTutorUseCase, IniciarEntrevi
     @Override
     public Map<String, String> getCriterios() {
         return Map.of(
-                "Pregunta 1", "Rendimiento académico: ¿Qué tan satisfecho(a) estás con tus calificaciones y asistencia a clases en este semestre?",
-                "Pregunta 2", "Bienestar emocional: ¿Sientes que cuentas con apoyo emocional cuando enfrentas problemas?",
-                "Pregunta 3", "Trabajo en equipo: ¿Cómo describirías tu experiencia al trabajar en equipo?",
-                "Pregunta 4", "Comunicación efectiva: ¿Qué tan cómodo(a) te sientes al expresar tus ideas en público?",
-                "Pregunta 5", "Trabajo / Economía: ¿Actualmente trabajas o enfrentas dificultades económicas?",
-                "Pregunta 6", "Estrés - estado emocional: ¿Con qué frecuencia sientes que el estrés o la ansiedad afectan tu desempeño?"
+                "Pregunta 1", "Rendimiento acadÃ©mico: Â¿QuÃ© tan satisfecho(a) estÃ¡s con tus calificaciones y asistencia a clases en este semestre?",
+                "Pregunta 2", "Bienestar emocional: Â¿Sientes que cuentas con apoyo emocional cuando enfrentas problemas?",
+                "Pregunta 3", "Trabajo en equipo: Â¿CÃ³mo describirÃ­as tu experiencia al trabajar en equipo?",
+                "Pregunta 4", "ComunicaciÃ³n efectiva: Â¿QuÃ© tan cÃ³modo(a) te sientes al expresar tus ideas en pÃºblico?",
+                "Pregunta 5", "Trabajo / EconomÃ­a: Â¿Actualmente trabajas o enfrentas dificultades econÃ³micas?",
+                "Pregunta 6", "EstrÃ©s - estado emocional: Â¿Con quÃ© frecuencia sientes que el estrÃ©s o la ansiedad afectan tu desempeÃ±o?"
         );
     }
 
     private boolean coincideCiclo(String cicloAsg, String cicloFiltro) {
-        if (cicloAsg == null || cicloFiltro == null) return false;
-        String asg = cicloAsg.trim();
-        String filtro = cicloFiltro.trim();
-        if (asg.equalsIgnoreCase(filtro)) return true;
-
-        String asgNorm = normalizarCiclo(asg);
-        String filtroNorm = normalizarCiclo(filtro);
-        return asgNorm != null && asgNorm.equals(filtroNorm);
-    }
-
-    private String normalizarCiclo(String ciclo) {
-        if (ciclo == null) return null;
-        return switch (ciclo.trim().toUpperCase()) {
-            case "1", "I" -> "1";
-            case "2", "II" -> "2";
-            case "3", "III" -> "3";
-            case "4", "IV" -> "4";
-            case "5", "V" -> "5";
-            case "6", "VI" -> "6";
-            default -> null;
-        };
+        return periodoAcademicoService.coincideCiclo(cicloAsg, cicloFiltro, null);
     }
 
     private List<Alumno> obtenerAlumnosTutorAutenticado() {

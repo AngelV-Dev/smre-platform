@@ -92,4 +92,29 @@ class ResultadoControllerSecurityTest {
         mockMvc.perform(get("/api/entrevistas/1/exportar").with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication(auth)))
                 .andExpect(status().isOk());
     }
+    @Test
+    @WithMockUser(username = "tutor@tecsup.edu.pe", roles = {"TUTOR"})
+    void exportarHistorialAlumnoConRolTutorRetornaForbidden403() throws Exception {
+        mockMvc.perform(get("/api/entrevistas/alumno/1/exportar-excel"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void tutorSinPermisoSobreEntrevistaRecibe403() throws Exception {
+        com.tecsup.smre.auth.domain.model.Usuario usuario = com.tecsup.smre.auth.domain.model.Usuario.builder()
+                .id(99L)
+                .email("tutor@tecsup.edu.pe")
+                .rol(com.tecsup.smre.auth.domain.model.Role.TUTOR)
+                .build();
+        com.tecsup.smre.security.UserPrincipal principal = new com.tecsup.smre.security.UserPrincipal(usuario);
+        org.springframework.security.authentication.UsernamePasswordAuthenticationToken auth =
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        principal, null, principal.getAuthorities());
+
+        when(getResultadoEntrevistaUseCase.getResultado(eq(1L), any()))
+                .thenThrow(new org.springframework.security.access.AccessDeniedException("No tienes permiso para ver esta entrevista"));
+
+        mockMvc.perform(get("/api/entrevistas/1").with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication(auth)))
+                .andExpect(status().isForbidden());
+    }
 }

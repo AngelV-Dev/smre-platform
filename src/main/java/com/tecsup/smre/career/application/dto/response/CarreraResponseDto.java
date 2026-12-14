@@ -13,4 +13,5 @@ public class CarreraResponseDto {
     private Long id;
     private String nombre;
     private Integer duracionCiclos;
+    private Integer cantidadSecciones;
 }

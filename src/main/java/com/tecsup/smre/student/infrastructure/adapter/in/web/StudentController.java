@@ -4,6 +4,7 @@ import com.tecsup.smre.common.dto.ApiResponse;
 import com.tecsup.smre.exception.ResourceNotFoundException;
 import com.tecsup.smre.security.UserPrincipal;
 import com.tecsup.smre.student.application.dto.request.CorregirAlumnoRequest;
+import com.tecsup.smre.student.application.dto.request.CrearAlumnoEspecialRequest;
 import com.tecsup.smre.student.application.dto.request.StudentRequest;
 import com.tecsup.smre.student.application.dto.response.AlumnoAuditLogDto;
 import com.tecsup.smre.student.application.dto.response.AlumnoCarreraHistorialDto;
@@ -86,6 +87,20 @@ public class StudentController {
         return ResponseEntity.ok(ApiResponse.success(response, "Datos del alumno corregidos exitosamente"));
     }
 
+    @PostMapping("/{id}/asignar-especial")
+    @PreAuthorize("hasAnyRole('ADMIN', 'ADMIN_TUTOR')")
+    public ResponseEntity<ApiResponse<StudentResponse>> asignarAlumnoEspecial(
+            @PathVariable Long id,
+            @Valid @RequestBody com.tecsup.smre.student.application.dto.request.AsignarAlumnoEspecialRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        StudentResponse response = manageStudentUseCase.asignarAlumnoEspecial(
+                id,
+                request,
+                principal != null ? principal.getUsuario() : null
+        );
+        return ResponseEntity.ok(ApiResponse.success(response, "Alumno asignado como Alumno Especial exitosamente"));
+    }
+
     @GetMapping("/{id}/historial-carreras")
     @PreAuthorize("hasRole('ADMIN') or hasRole('TUTOR')")
     public ResponseEntity<ApiResponse<List<AlumnoCarreraHistorialDto>>> getHistorialCarreras(@PathVariable Long id) {
@@ -110,9 +125,14 @@ public class StudentController {
     }
 
     @PostMapping("/especial")
-    @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<ApiResponse<StudentResponse>> createEspecial(@Valid @RequestBody StudentRequest request) {
-        StudentResponse response = manageStudentUseCase.create(request);
+    @PreAuthorize("hasAnyRole('ADMIN', 'ADMIN_TUTOR')")
+    public ResponseEntity<ApiResponse<StudentResponse>> createEspecial(
+            @Valid @RequestBody CrearAlumnoEspecialRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        StudentResponse response = manageStudentUseCase.crearAlumnoEspecial(
+                request,
+                principal != null ? principal.getUsuario() : null
+        );
         return ResponseEntity
                 .status(HttpStatus.CREATED)
                 .body(ApiResponse.success(response, "Alumno especial registrado correctamente"));

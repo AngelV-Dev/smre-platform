@@ -4,5 +4,8 @@ import com.tecsup.smre.dashboard.application.dto.response.AlumnoAltoRiesgoRespon
 import java.util.List;
 
 public interface GetAlumnosAltoRiesgoUseCase {
-    List<AlumnoAltoRiesgoResponse> obtenerAlumnosAltoRiesgo();
+    List<AlumnoAltoRiesgoResponse> obtenerAlumnosAltoRiesgo(String periodo);
+    default List<AlumnoAltoRiesgoResponse> obtenerAlumnosAltoRiesgo() {
+        return obtenerAlumnosAltoRiesgo(null);
+    }
 }

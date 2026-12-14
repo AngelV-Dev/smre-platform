@@ -1,9 +1,11 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import api from '../../api/axiosInstance'
 import { useAuth } from '../../context/AuthContext'
 import { useDarkMode } from '../../context/DarkModeContext'
+import EntrevistasAgrupadas from './components/EntrevistasAgrupadas'
 import ModalCorregirAlumno from '../../components/shared/ModalCorregirAlumno'
+import ModalAsignarAlumnoEspecial from '../../components/shared/ModalAsignarAlumnoEspecial'
 
 export default function ListaEntrevistas() {
   const [alumnos, setAlumnos] = useState([])
@@ -32,11 +34,14 @@ export default function ListaEntrevistas() {
   // Estados para Punto 8 y 10: Modal Corregir y Filtros de Estadística
   const [alumnoParaCorregir, setAlumnoParaCorregir] = useState(null)
   const [mostrarModalCorregir, setMostrarModalCorregir] = useState(false)
+  const [alumnoParaEspecial, setAlumnoParaEspecial] = useState(null)
+  const [mostrarModalEspecial, setMostrarModalEspecial] = useState(false)
   const [filtroEstadisticaCarrera, setFiltroEstadisticaCarrera] = useState('')
   const [filtroEstadisticaTutor, setFiltroEstadisticaTutor] = useState('')
   const [carrerasDisponibles, setCarrerasDisponibles] = useState([])
   const [tutoresDisponibles, setTutoresDisponibles] = useState([])
   const [exportandoId, setExportandoId] = useState(null)
+  const [periodoActivo, setPeriodoActivo] = useState('')
 
   useEffect(() => {
     const params = new URLSearchParams(location.search)
@@ -55,33 +60,45 @@ export default function ListaEntrevistas() {
   const [filtroVista, setFiltroVista] = useState(rawRole === 'ADMIN' ? 'todos' : 'mis_alumnos');
   const [filtroEstado, setFiltroEstado] = useState('ACTIVO');
 
-  useEffect(() => {
-    const fetchAlumnos = async () => {
-      try {
-        setLoading(true)
-        setError('')
-        let endpoint = ''
-        if (filtroVista === 'mis_alumnos' && isTutor) {
-          endpoint = '/api/v1/tutor/alumnos'
-        } else {
-          endpoint = `/api/v1/students${filtroEstado !== 'ACTIVO' ? `?estado=${filtroEstado}` : ''}`
-        }
-        const res = await api.get(endpoint)
-        
-        let data = res.data.data || res.data
-        if (!Array.isArray(data)) {
-          data = []
-        }
-        setAlumnos(data)
-      } catch (err) {
-        console.error(err)
-        setError('No se pudieron cargar los alumnos.')
-      } finally {
-        setLoading(false)
+  const fetchAlumnos = useCallback(async () => {
+    try {
+      setLoading(true)
+      setError('')
+      let endpoint = ''
+      if (filtroVista === 'mis_alumnos' && isTutor) {
+        endpoint = '/api/v1/tutor/alumnos'
+      } else {
+        endpoint = `/api/v1/students${filtroEstado !== 'ACTIVO' ? `?estado=${filtroEstado}` : ''}`
       }
+      const res = await api.get(endpoint)
+      
+      let data = res.data.data || res.data
+      if (!Array.isArray(data)) {
+        data = []
+      }
+      setAlumnos(data)
+    } catch (err) {
+      console.error(err)
+      setError('No se pudieron cargar los alumnos.')
+    } finally {
+      setLoading(false)
     }
-    fetchAlumnos()
   }, [filtroVista, filtroEstado, isTutor])
+
+  useEffect(() => {
+    fetchAlumnos()
+  }, [fetchAlumnos])
+
+  useEffect(() => {
+    api.get('/api/v1/periodo-activo')
+      .then(res => {
+        const data = res.data?.data || res.data
+        if (data?.periodo) {
+          setPeriodoActivo(data.periodo)
+        }
+      })
+      .catch(() => {})
+  }, [])
 
   // Cargar Historial de Grupos cuando se selecciona la pestaña correspondiente (Tarea B)
   useEffect(() => {
@@ -206,7 +223,22 @@ export default function ListaEntrevistas() {
     <div style={{ maxWidth: '1100px', margin: '0 auto', padding: '16px' }}>
       <div className="smre-title-container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '16px' }}>
         <div>
-          <h1 style={{ fontSize: '24px', fontWeight: '800', color: darkMode ? '#ffffff' : '#0f172a', margin: '0 0 4px 0' }}>Evaluaciones de Tutoría</h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '4px' }}>
+            <h1 style={{ fontSize: '24px', fontWeight: '800', color: darkMode ? '#ffffff' : '#0f172a', margin: 0 }}>Evaluaciones de Tutoría</h1>
+            {periodoActivo && (
+              <span style={{
+                fontSize: '12px',
+                fontWeight: '700',
+                padding: '3px 10px',
+                borderRadius: '9999px',
+                backgroundColor: darkMode ? '#1e3a5f' : '#e0f2fe',
+                color: darkMode ? '#7dd3fc' : '#0369a1',
+                border: `1px solid ${darkMode ? '#0284c7' : '#bae6fd'}`
+              }}>
+                Periodo: {periodoActivo}
+              </span>
+            )}
+          </div>
           <p style={{ color: darkMode ? '#94a3b8' : '#64748b', fontSize: '14px', margin: 0 }}>
             {filtroVista === 'todos' ? 'Listado general de alumnos registrados en el sistema.' : 'Lista de alumnos bajo su tutoría para la evaluación de riesgo.'}
           </p>
@@ -779,7 +811,7 @@ export default function ListaEntrevistas() {
                             </td>
                             <td style={{ textAlign: 'right' }}>
                               <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                                <button
+                                {isAdmin && (<button
                                   onClick={() => handleDescargarExcel(alumno.id, alumno.codigo)}
                                   disabled={exportandoId === alumno.id}
                                   title="Descargar Excel General (Hoja 1 Resumen + Hoja 2 Entrevistas)"
@@ -795,7 +827,7 @@ export default function ListaEntrevistas() {
                                   }}
                                 >
                                   {exportandoId === alumno.id ? 'Descargando...' : '📊 Excel'}
-                                </button>
+                                </button>)}
                                 <button
                                   onClick={() => navigate(`/admin/historial/${alumno.id}`)}
                                   className="smre-btn-primary"
@@ -845,7 +877,8 @@ export default function ListaEntrevistas() {
           )}
 
           {/* VISTA EVALUACIONES */}
-          {activeTab === 'Evaluaciones' && (
+          {activeTab === 'Evaluaciones' && filtroVista === 'todos' && filtroEstado !== 'SUSPENDIDO' && <EntrevistasAgrupadas />}
+          {activeTab === 'Evaluaciones' && (filtroVista !== 'todos' || filtroEstado === 'SUSPENDIDO') && (
             <div style={{ backgroundColor: darkMode ? '#18233c' : '#ffffff', borderRadius: '12px', border: `1px solid ${darkMode ? '#253652' : '#e2e8f0'}`, boxShadow: darkMode ? '0 4px 16px rgba(0,0,0,0.3)' : '0 2px 8px rgba(0,0,0,0.04)', overflow: 'hidden', marginBottom: '24px' }}>
               <table className="data-table">
                 <thead>
@@ -874,6 +907,20 @@ export default function ListaEntrevistas() {
                             SUSPENSIÓN TEMPORAL
                           </span>
                         )}
+                        {alumno.carreraTutoria && !alumno.tutorId && (
+                          <span style={{
+                            marginLeft: '8px',
+                            padding: '3px 8px',
+                            borderRadius: '12px',
+                            fontSize: '10px',
+                            fontWeight: '800',
+                            backgroundColor: '#fef2f2',
+                            color: '#b91c1c',
+                            border: '1px solid #fecaca'
+                          }}>
+                            Alumno especial sin tutor
+                          </span>
+                        )}
                       </td>
                       <td>
                         {alumno.nivelRiesgo ? (
@@ -896,7 +943,7 @@ export default function ListaEntrevistas() {
                       </td>
                       <td style={{ textAlign: 'right' }}>
                         <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                          <button
+                          {isAdmin && (<button
                             onClick={() => handleDescargarExcel(alumno.id, alumno.codigo)}
                             disabled={exportandoId === alumno.id}
                             title="Descargar Excel General (Hoja 1 Resumen + Hoja 2 Entrevistas)"
@@ -912,14 +959,17 @@ export default function ListaEntrevistas() {
                             }}
                           >
                             {exportandoId === alumno.id ? '...' : '📊 Excel'}
-                          </button>
-                          {isAdmin && alumno.estado === 'SUSPENDIDO' && (
+                          </button>)}
+                          {isAdmin && (alumno.estado === 'SUSPENDIDO' || (alumno.carreraTutoria && !alumno.tutorId)) && (
                             <button
-                              onClick={() => navigate(`/admin/alumnos/especial?codigo=${alumno.codigo}`)}
+                              onClick={() => {
+                                setAlumnoParaEspecial(alumno);
+                                setMostrarModalEspecial(true);
+                              }}
                               className="smre-btn-primary"
                               style={{ padding: '6px 14px', fontSize: '12px', backgroundColor: '#d97706', borderRadius: '6px' }}
                             >
-                              Asignar Especial
+                              {alumno.carreraTutoria && !alumno.tutorId ? 'Reasignar Alumno Especial' : 'Asignar como Alumno Especial'}
                             </button>
                           )}
                           {isTutor && alumno.estado !== 'SUSPENDIDO' && (
@@ -976,6 +1026,20 @@ export default function ListaEntrevistas() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: `1px solid ${darkMode ? '#253652' : '#f1f5f9'}`, paddingBottom: '12px', marginBottom: '16px' }}>
                     <h3 style={{ fontSize: '16px', fontWeight: '700', color: darkMode ? '#ffffff' : '#0f172a', margin: 0 }}>
                       {alumno.nombre} {alumno.apellido || ''}
+                      {alumno.carreraTutoria && !alumno.tutorId && (
+                        <span style={{
+                          marginLeft: '8px',
+                          padding: '2px 8px',
+                          borderRadius: '10px',
+                          fontSize: '10px',
+                          fontWeight: '800',
+                          backgroundColor: '#fef2f2',
+                          color: '#b91c1c',
+                          border: '1px solid #fecaca'
+                        }}>
+                          Alumno especial sin tutor
+                        </span>
+                      )}
                     </h3>
                     <span style={{ backgroundColor: darkMode ? '#10182b' : '#f1f5f9', color: darkMode ? '#cbd5e1' : '#475569', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: '700', border: `1px solid ${darkMode ? '#253652' : '#cbd5e1'}` }}>
                       {alumno.codigo || 'S/C'}
@@ -1022,14 +1086,14 @@ export default function ListaEntrevistas() {
                   </div>
 
                   <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '16px', paddingTop: '12px', borderTop: `1px solid ${darkMode ? '#253652' : '#f1f5f9'}` }}>
-                    <button
+                    {isAdmin && (<button
                       onClick={() => handleDescargarExcel(alumno.id, alumno.codigo)}
                       disabled={exportandoId === alumno.id}
                       title="Descargar Excel General (Hoja 1 Resumen + Hoja 2 Entrevistas)"
                       style={{ padding: '5px 10px', fontSize: '11px', borderRadius: '6px', border: 'none', backgroundColor: '#2e7d32', color: '#fff', fontWeight: '700', cursor: 'pointer' }}
                     >
                       {exportandoId === alumno.id ? '...' : '📊 Excel'}
-                    </button>
+                    </button>)}
                     <button
                       onClick={() => navigate(`/admin/historial/${alumno.id}`)}
                       className="smre-btn-primary"
@@ -1037,6 +1101,17 @@ export default function ListaEntrevistas() {
                     >
                       Historial
                     </button>
+                    {isAdmin && (alumno.estado === 'SUSPENDIDO' || (alumno.carreraTutoria && !alumno.tutorId)) && (
+                      <button
+                        onClick={() => {
+                          setAlumnoParaEspecial(alumno);
+                          setMostrarModalEspecial(true);
+                        }}
+                        style={{ padding: '5px 10px', fontSize: '11px', borderRadius: '6px', border: 'none', backgroundColor: '#d97706', color: '#fff', fontWeight: '700', cursor: 'pointer' }}
+                      >
+                        {alumno.carreraTutoria && !alumno.tutorId ? 'Reasignar Alumno Especial' : 'Asignar como Alumno Especial'}
+                      </button>
+                    )}
                     {isAdmin && (
                       <button
                         onClick={() => {
@@ -1068,6 +1143,22 @@ export default function ListaEntrevistas() {
             setAlumnos(prev => prev.map(a => a.id === updated.id ? { ...a, ...updated } : a));
             setMostrarModalCorregir(false);
             setAlumnoParaCorregir(null);
+          }}
+        />
+      )}
+
+      {mostrarModalEspecial && (
+        <ModalAsignarAlumnoEspecial
+          isOpen={mostrarModalEspecial}
+          alumno={alumnoParaEspecial}
+          onClose={() => {
+            setMostrarModalEspecial(false);
+            setAlumnoParaEspecial(null);
+          }}
+          onAsignado={() => {
+            setMostrarModalEspecial(false);
+            setAlumnoParaEspecial(null);
+            fetchAlumnos();
           }}
         />
       )}

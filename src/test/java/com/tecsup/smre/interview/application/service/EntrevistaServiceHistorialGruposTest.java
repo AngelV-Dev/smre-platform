@@ -27,6 +27,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import com.tecsup.smre.common.service.PeriodoAcademicoService;
 
 class EntrevistaServiceHistorialGruposTest {
 
@@ -45,7 +46,7 @@ class EntrevistaServiceHistorialGruposTest {
         assignmentRepo = mock(AssignmentRepositoryPort.class);
         tutorRepo = mock(TutorRepositoryPort.class);
 
-        service = new EntrevistaService(entrevistaRepo, studentRepo, usuarioRepo, assignmentRepo, tutorRepo);
+        service = new EntrevistaService(entrevistaRepo, studentRepo, usuarioRepo, assignmentRepo, tutorRepo, new PeriodoAcademicoService());
 
         // Mock autenticación usando Authentication mockeada para el tutor con ID 3L
         Usuario tutor = Usuario.builder()
@@ -148,17 +149,23 @@ class EntrevistaServiceHistorialGruposTest {
     }
 
     @Test
-    void listaAlumnosRespetaLasCarrerasConfiguradasDelTutor() {
+    void listaAlumnosRespetaAsignacionesDelTutorEnPeriodoActivo() {
+        Assignment asg = Assignment.builder()
+                .id(1L)
+                .tutorId(3L)
+                .periodo("2026-II")
+                .especialidad("Software")
+                .ciclo("IV")
+                .grupo("A")
+                .build();
         when(tutorRepo.findAll()).thenReturn(List.of(Tutor.builder()
                 .id(4L)
                 .email("tutor@tecsup.edu.pe")
-                .carreras(List.of("Software"))
-                .carrerasConfiguradas(true)
                 .build()));
-        when(assignmentRepo.findAll()).thenReturn(Collections.emptyList());
+        when(assignmentRepo.findAll()).thenReturn(List.of(asg));
         when(studentRepo.findAll()).thenReturn(List.of(
-                Alumno.builder().id(101L).carrera("Software").build(),
-                Alumno.builder().id(102L).carrera("Diseño").build()
+                Alumno.builder().id(101L).carrera("Software").semestre("IV").grupo("A").build(),
+                Alumno.builder().id(102L).carrera("Diseno").semestre("IV").grupo("A").build()
         ));
         when(entrevistaRepo.findByAlumnoId(anyString())).thenReturn(Collections.emptyList());
 
@@ -228,7 +235,7 @@ class EntrevistaServiceHistorialGruposTest {
         Assignment asg1 = Assignment.builder()
                 .id(1L)
                 .tutorId(3L)
-                .periodo("2026-1")
+                .periodo("2026-II")
                 .especialidad("Diseño y Desarrollo de Software")
                 .ciclo("IV")
                 .grupo("A")
@@ -236,8 +243,8 @@ class EntrevistaServiceHistorialGruposTest {
 
         when(assignmentRepo.findAll()).thenReturn(List.of(asg1));
 
-        Alumno al1 = Alumno.builder().id(101L).semestre("2026-1").carrera("Diseño y Desarrollo de Software").grupo("A").build();
-        Alumno al2 = Alumno.builder().id(102L).semestre("2026-1").carrera("Diseño y Desarrollo de Software").grupo("A").build();
+        Alumno al1 = Alumno.builder().id(101L).semestre("2026-II").carrera("Diseño y Desarrollo de Software").grupo("A").build();
+        Alumno al2 = Alumno.builder().id(102L).semestre("2026-II").carrera("Diseño y Desarrollo de Software").grupo("A").build();
 
         when(studentRepo.findAll()).thenReturn(List.of(al1, al2));
 
@@ -279,7 +286,7 @@ class EntrevistaServiceHistorialGruposTest {
         Assignment asgPropia = Assignment.builder()
                 .id(1L)
                 .tutorId(3L)
-                .periodo("2026-1")
+                .periodo("2026-II")
                 .ciclo("IV")
                 .especialidad("Diseño y Desarrollo de Software")
                 .grupo("A")
@@ -288,7 +295,7 @@ class EntrevistaServiceHistorialGruposTest {
         Assignment asgAjena = Assignment.builder()
                 .id(2L)
                 .tutorId(99L) // Tutor ajeno
-                .periodo("2026-1")
+                .periodo("2026-II")
                 .ciclo("IV")
                 .especialidad("Diseño y Desarrollo de Software")
                 .grupo("B")
@@ -296,8 +303,8 @@ class EntrevistaServiceHistorialGruposTest {
 
         when(assignmentRepo.findAll()).thenReturn(List.of(asgPropia, asgAjena));
 
-        Alumno alPropio = Alumno.builder().id(101L).semestre("2026-1").carrera("Diseño y Desarrollo de Software").grupo("A").build();
-        Alumno alAjeno = Alumno.builder().id(999L).semestre("2026-1").carrera("Diseño y Desarrollo de Software").grupo("B").build();
+        Alumno alPropio = Alumno.builder().id(101L).semestre("2026-II").carrera("Diseño y Desarrollo de Software").grupo("A").build();
+        Alumno alAjeno = Alumno.builder().id(999L).semestre("2026-II").carrera("Diseño y Desarrollo de Software").grupo("B").build();
 
         when(studentRepo.findAll()).thenReturn(List.of(alPropio, alAjeno));
         when(entrevistaRepo.findByAlumnoId("101")).thenReturn(Collections.emptyList());

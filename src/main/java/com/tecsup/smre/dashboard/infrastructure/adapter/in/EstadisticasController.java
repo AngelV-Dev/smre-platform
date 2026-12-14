@@ -33,22 +33,26 @@ public class EstadisticasController {
     @GetMapping
     public ResponseEntity<EstadisticasGeneralesResponse> generales(
             @RequestParam(required = false) String carrera,
-            @RequestParam(required = false) String ciclo) {
-        return ResponseEntity.ok(getEstadisticasUseCase.obtenerEstadisticasGenerales(carrera, ciclo));
+            @RequestParam(required = false) String ciclo,
+            @RequestParam(required = false) String periodo) {
+        return ResponseEntity.ok(getEstadisticasUseCase.obtenerEstadisticasGenerales(carrera, ciclo, periodo));
     }
 
     @GetMapping("/por-tutor")
-    public ResponseEntity<List<EstadisticasPorTutorResponse>> porTutor() {
-        return ResponseEntity.ok(getEstadisticasPorTutorUseCase.obtenerEntrevistasPorTutor());
+    public ResponseEntity<List<EstadisticasPorTutorResponse>> porTutor(
+            @RequestParam(required = false) String periodo) {
+        return ResponseEntity.ok(getEstadisticasPorTutorUseCase.obtenerEntrevistasPorTutor(periodo));
     }
 
     @GetMapping("/alto-riesgo")
-    public ResponseEntity<List<AlumnoAltoRiesgoResponse>> altoRiesgo() {
-        return ResponseEntity.ok(getAlumnosAltoRiesgoUseCase.obtenerAlumnosAltoRiesgo());
+    public ResponseEntity<List<AlumnoAltoRiesgoResponse>> altoRiesgo(
+            @RequestParam(required = false) String periodo) {
+        return ResponseEntity.ok(getAlumnosAltoRiesgoUseCase.obtenerAlumnosAltoRiesgo(periodo));
     }
 
     @GetMapping("/alumnos-riesgo")
-    public ResponseEntity<List<com.tecsup.smre.dashboard.application.dto.response.AlumnoRiesgoEstadistica>> alumnosRiesgo() {
-        return ResponseEntity.ok(getEstadisticasUseCase.obtenerAlumnosRiesgo());
+    public ResponseEntity<List<com.tecsup.smre.dashboard.application.dto.response.AlumnoRiesgoEstadistica>> alumnosRiesgo(
+            @RequestParam(required = false) String periodo) {
+        return ResponseEntity.ok(getEstadisticasUseCase.obtenerAlumnosRiesgo(periodo));
     }
 }

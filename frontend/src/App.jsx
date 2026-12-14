@@ -10,7 +10,8 @@ import NuevaEntrevista from './pages/admin/NuevaEntrevista';
 import ResultadoEntrevista from './pages/result/ResultadoEntrevista';
 import HistorialEntrevistas from './pages/result/HistorialEntrevistas';
 import CargaCSV from './pages/csv/CargaCSV';
-import Estadisticas from './pages/admin/Estadisticas';
+import Estadisticas from './pages/admin/Estadisticas'
+import ReportesAdmin from './pages/admin/ReportesAdmin';
 import RegistroAdmin from './pages/admin/RegistroAdmin';
 import MatriculaEmails from './pages/admin/MatriculaEmails';
 import RegistroAlumnoEspecial from './pages/admin/RegistroAlumnoEspecial';
@@ -112,6 +113,12 @@ function App() {
         <Route path="estadisticas" element={
           <PrivateRoute allowedRoles={["ADMIN"]}>
             <Estadisticas />
+          </PrivateRoute>
+        } />
+
+        <Route path="reportes" element={
+          <PrivateRoute allowedRoles={["ADMIN"]}>
+            <ReportesAdmin />
           </PrivateRoute>
         } />
 

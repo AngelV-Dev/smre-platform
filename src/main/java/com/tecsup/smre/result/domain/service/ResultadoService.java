@@ -1,10 +1,15 @@
 package com.tecsup.smre.result.domain.service;
 
+import com.tecsup.smre.assignment.domain.model.Assignment;
+import com.tecsup.smre.assignment.domain.port.out.AssignmentRepositoryPort;
 import com.tecsup.smre.auth.domain.model.Role;
 import com.tecsup.smre.auth.domain.model.Usuario;
 import com.tecsup.smre.career.domain.service.CarreraService;
+import com.tecsup.smre.common.excel.ExcelStyleHelper;
+import com.tecsup.smre.common.excel.ExcelStyleHelper.Styles;
+import com.tecsup.smre.common.service.PeriodoAcademicoService;
 import com.tecsup.smre.exception.ResourceNotFoundException;
-import com.tecsup.smre.exception.UnauthorizedException;
+import org.springframework.security.access.AccessDeniedException;
 import com.tecsup.smre.interview.domain.model.Entrevista;
 import com.tecsup.smre.result.application.dto.response.ResultadoResponseDto;
 import com.tecsup.smre.result.domain.port.in.ExportarHistorialAlumnoUseCase;
@@ -14,12 +19,15 @@ import com.tecsup.smre.result.domain.port.in.GetResultadoEntrevistaUseCase;
 import com.tecsup.smre.result.domain.port.out.ResultadoRepositoryPort;
 import com.tecsup.smre.student.domain.model.Alumno;
 import com.tecsup.smre.student.domain.port.out.StudentRepositoryPort;
+import com.tecsup.smre.user.domain.port.out.TutorPeriodoRepositoryPort;
+import com.tecsup.smre.user.infrastructure.adapter.out.persistence.JpaTutorRepository;
 import org.apache.poi.ss.usermodel.*;
+import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.time.format.DateTimeFormatter;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -45,21 +53,40 @@ public class ResultadoService implements
     private final StudentRepositoryPort studentRepositoryPort;
     private final CarreraService carreraService;
     private final com.tecsup.smre.student.infrastructure.adapter.out.persistence.JpaAlumnoCarreraHistorialRepository carreraHistorialRepository;
+    private final PeriodoAcademicoService periodoAcademicoService;
+    private final AssignmentRepositoryPort assignmentRepositoryPort;
+    private final JpaTutorRepository jpaTutorRepository;
+    private final TutorPeriodoRepositoryPort tutorPeriodoRepositoryPort;
 
     public ResultadoService(ResultadoRepositoryPort resultadoRepositoryPort,
                             StudentRepositoryPort studentRepositoryPort,
                             CarreraService carreraService) {
-        this(resultadoRepositoryPort, studentRepositoryPort, carreraService, null);
+        this(resultadoRepositoryPort, studentRepositoryPort, carreraService, null, null, null, null, null);
     }
 
     public ResultadoService(ResultadoRepositoryPort resultadoRepositoryPort,
                             StudentRepositoryPort studentRepositoryPort,
                             CarreraService carreraService,
                             com.tecsup.smre.student.infrastructure.adapter.out.persistence.JpaAlumnoCarreraHistorialRepository carreraHistorialRepository) {
+        this(resultadoRepositoryPort, studentRepositoryPort, carreraService, carreraHistorialRepository, null, null, null, null);
+    }
+
+    public ResultadoService(ResultadoRepositoryPort resultadoRepositoryPort,
+                            StudentRepositoryPort studentRepositoryPort,
+                            CarreraService carreraService,
+                            com.tecsup.smre.student.infrastructure.adapter.out.persistence.JpaAlumnoCarreraHistorialRepository carreraHistorialRepository,
+                            PeriodoAcademicoService periodoAcademicoService,
+                            AssignmentRepositoryPort assignmentRepositoryPort,
+                            JpaTutorRepository jpaTutorRepository,
+                            TutorPeriodoRepositoryPort tutorPeriodoRepositoryPort) {
         this.resultadoRepositoryPort = resultadoRepositoryPort;
         this.studentRepositoryPort = studentRepositoryPort;
         this.carreraService = carreraService;
         this.carreraHistorialRepository = carreraHistorialRepository;
+        this.periodoAcademicoService = periodoAcademicoService != null ? periodoAcademicoService : new PeriodoAcademicoService();
+        this.assignmentRepositoryPort = assignmentRepositoryPort;
+        this.jpaTutorRepository = jpaTutorRepository;
+        this.tutorPeriodoRepositoryPort = tutorPeriodoRepositoryPort;
     }
 
     @Override
@@ -68,21 +95,34 @@ public class ResultadoService implements
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "No existe la entrevista con id: " + entrevistaId));
 
-        validarAcceso(entrevista, solicitante);
+        Long alumnoId = parseLongSafe(entrevista.getAlumnoId());
+        TutorAccessContext ctx = resolverAccesoTutor(solicitante, alumnoId);
+        if (!ctx.esAdmin && !ctx.accesoPorPeriodoActivo && !esEntrevistaDelTutor(entrevista, ctx)) {
+            throw new AccessDeniedException("No tienes acceso al historial de este alumno");
+        }
         return toResponse(entrevista);
     }
 
     @Override
     public List<ResultadoResponseDto> getHistorial(Long alumnoId, Usuario solicitante) {
+        TutorAccessContext ctx = resolverAccesoTutor(solicitante, alumnoId);
         List<Entrevista> entrevistas = resultadoRepositoryPort.findHistorialByAlumnoId(alumnoId);
 
-        // El historial es por alumno: si hay al menos una entrevista, basta validar acceso con la primera
-        // (todas pertenecen al mismo alumno/tutor en este flujo).
-        if (!entrevistas.isEmpty()) {
-            validarAcceso(entrevistas.get(0), solicitante);
+        if (ctx.esAdmin || ctx.accesoPorPeriodoActivo) {
+            return entrevistas.stream()
+                    .map(this::toResponse)
+                    .toList();
         }
 
-        return entrevistas.stream()
+        List<Entrevista> propias = entrevistas.stream()
+                .filter(e -> esEntrevistaDelTutor(e, ctx))
+                .toList();
+
+        if (propias.isEmpty()) {
+            throw new AccessDeniedException("No tienes acceso al historial de este alumno");
+        }
+
+        return propias.stream()
                 .map(this::toResponse)
                 .toList();
     }
@@ -90,89 +130,100 @@ public class ResultadoService implements
     @Override
     public byte[] exportar(Long entrevistaId, Usuario solicitante) {
         if (solicitante == null || (solicitante.getRol() != Role.ADMIN && solicitante.getRol() != Role.ADMIN_TUTOR)) {
-            throw new UnauthorizedException("No tienes permiso para exportar el resultado de la entrevista");
+            throw new AccessDeniedException("No tienes permiso para exportar el resultado de la entrevista");
         }
         ResultadoResponseDto resultado = getResultado(entrevistaId, solicitante);
 
-        try (Workbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+        try (XSSFWorkbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Styles s = new Styles(workbook);
             Sheet sheet = workbook.createSheet("Entrevista");
 
-            // Estilos
-            Font boldFont = workbook.createFont();
-            boldFont.setBold(true);
+            String nombreCompleto = ((resultado.getAlumnoNombre() != null ? resultado.getAlumnoNombre() : "") + " " +
+                    (resultado.getAlumnoApellido() != null ? resultado.getAlumnoApellido() : "")).trim();
+            String periodoStr = resultado.getFecha() != null
+                    ? periodoAcademicoService.calcularPeriodo(resultado.getFecha().toLocalDate())
+                    : periodoAcademicoService.getPeriodoActivo();
+            String fechaGenStr = LocalDateTime.now().format(ExcelStyleHelper.FECHA_FMT);
+            String subtitulo = "Alumno: " + nombreCompleto + "   |   Periodo: " + periodoStr + "   |   Generado: " + fechaGenStr;
 
-            CellStyle headerStyle = workbook.createCellStyle();
-            headerStyle.setFont(boldFont);
-            headerStyle.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
-            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            headerStyle.setBorderBottom(BorderStyle.THIN);
-            headerStyle.setBorderTop(BorderStyle.THIN);
-            headerStyle.setBorderLeft(BorderStyle.THIN);
-            headerStyle.setBorderRight(BorderStyle.THIN);
+            int rowIndex = ExcelStyleHelper.crearEncabezadoInstitucional(
+                    sheet, s, "REPORTE DE ENTREVISTA - SMRE", subtitulo, 2);
 
-            CellStyle boldLabelStyle = workbook.createCellStyle();
-            boldLabelStyle.setFont(boldFont);
-
-            CellStyle sectionHeaderStyle = workbook.createCellStyle();
-            Font sectionFont = workbook.createFont();
-            sectionFont.setBold(true);
-            sectionFont.setColor(IndexedColors.WHITE.getIndex());
-            sectionHeaderStyle.setFont(sectionFont);
-            sectionHeaderStyle.setFillForegroundColor(IndexedColors.DARK_BLUE.getIndex());
-            sectionHeaderStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-
-            int rowIndex = 0;
-
-            // Encabezado principal
-            Row titleRow = sheet.createRow(rowIndex++);
-            Cell titleCell = titleRow.createCell(0);
-            titleCell.setCellValue("REPORTE DE ENTREVISTA - SMRE");
-            titleCell.setCellStyle(sectionHeaderStyle);
-            titleRow.createCell(1).setCellStyle(sectionHeaderStyle);
-
-            rowIndex++; // Línea en blanco
-
-            // Encabezados de tabla
             Row headerRow = sheet.createRow(rowIndex++);
+            headerRow.setHeightInPoints(22);
             Cell h1 = headerRow.createCell(0);
             h1.setCellValue("Campo");
-            h1.setCellStyle(headerStyle);
+            h1.setCellStyle(s.tableHeader);
             Cell h2 = headerRow.createCell(1);
             h2.setCellValue("Valor");
-            h2.setCellStyle(headerStyle);
+            h2.setCellStyle(s.tableHeader);
 
-            // Datos del alumno y entrevista
-            addRow(sheet, rowIndex++, boldLabelStyle, "ID Alumno", resultado.getAlumnoId() != null ? resultado.getAlumnoId().toString() : "");
-            addRow(sheet, rowIndex++, boldLabelStyle, "Nombre del Alumno", resultado.getAlumnoNombre() + " " + resultado.getAlumnoApellido());
-            addRow(sheet, rowIndex++, boldLabelStyle, "Tutor", resultado.getTutorNombre() != null ? resultado.getTutorNombre() : "");
-            addRow(sheet, rowIndex++, boldLabelStyle, "Fecha", resultado.getFecha() != null ? resultado.getFecha().toString() : "");
-            addRow(sheet, rowIndex++, boldLabelStyle, "Puntaje Total", resultado.getPuntajeTotal() != null ? resultado.getPuntajeTotal().toString() : "0");
-            addRow(sheet, rowIndex++, boldLabelStyle, "Nivel de Riesgo", resultado.getNivelRiesgo() != null ? resultado.getNivelRiesgo() : "");
-            addRow(sheet, rowIndex++, boldLabelStyle, "Recomendación", resultado.getRecomendacion() != null ? resultado.getRecomendacion() : "");
-            addRow(sheet, rowIndex++, boldLabelStyle, "Observaciones", resultado.getObservaciones() != null ? resultado.getObservaciones() : "");
+            String fechaEntrevistaStr = resultado.getFecha() != null
+                    ? resultado.getFecha().format(ExcelStyleHelper.FECHA_FMT)
+                    : "-";
+
+            int filaDatos = 0;
+            addStyledRow(sheet, rowIndex++, filaDatos++ % 2 == 1, s, "ID Alumno",
+                    resultado.getAlumnoId() != null ? resultado.getAlumnoId().toString() : "", s.cell);
+            addStyledRow(sheet, rowIndex++, filaDatos++ % 2 == 1, s, "Nombre del Alumno", nombreCompleto, s.cell);
+            addStyledRow(sheet, rowIndex++, filaDatos++ % 2 == 1, s, "Tutor",
+                    resultado.getTutorNombre() != null ? resultado.getTutorNombre() : "", s.cell);
+            addStyledRow(sheet, rowIndex++, filaDatos++ % 2 == 1, s, "Fecha", fechaEntrevistaStr, s.cellCenter);
+            addStyledRow(sheet, rowIndex++, filaDatos++ % 2 == 1, s, "Puntaje Total",
+                    resultado.getPuntajeTotal() != null ? resultado.getPuntajeTotal().toString() : "0", s.cellCenter);
+
+            boolean altRiesgo = filaDatos++ % 2 == 1;
+            CellStyle riesgoStyle = s.estiloRiesgo(resultado.getNivelRiesgo(), altRiesgo ? s.cellCenterAlt : s.cellCenter);
+            addStyledRow(sheet, rowIndex++, altRiesgo, s, "Nivel de Riesgo",
+                    resultado.getNivelRiesgo() != null ? resultado.getNivelRiesgo() : "", riesgoStyle);
+
+            boolean altRec = filaDatos++ % 2 == 1;
+            addStyledRow(sheet, rowIndex++, altRec, s, "Recomendación",
+                    resultado.getRecomendacion() != null ? resultado.getRecomendacion() : "", altRec ? s.cellWrapAlt : s.cellWrap);
+            boolean altObs = filaDatos++ % 2 == 1;
+            addStyledRow(sheet, rowIndex++, altObs, s, "Observaciones",
+                    resultado.getObservaciones() != null ? resultado.getObservaciones() : "", altObs ? s.cellWrapAlt : s.cellWrap);
 
             rowIndex++; // Línea en blanco
 
-            // Sección: Respuestas por Criterio
-            Row secRow = sheet.createRow(rowIndex++);
-            Cell secCell1 = secRow.createCell(0);
-            secCell1.setCellValue("Criterio");
-            secCell1.setCellStyle(headerStyle);
-            Cell secCell2 = secRow.createCell(1);
-            secCell2.setCellValue("Nivel Evaluado");
-            secCell2.setCellStyle(headerStyle);
+            List<String> respuestas = resultado.getRespuestas();
+            boolean tieneRespuestas = respuestas != null && respuestas.stream().anyMatch(r -> r != null && !r.isBlank());
 
-            if (resultado.getRespuestas() != null) {
-                List<String> respuestas = resultado.getRespuestas();
+            if (tieneRespuestas) {
+                Row secRow = sheet.createRow(rowIndex++);
+                secRow.setHeightInPoints(22);
+                Cell secCell1 = secRow.createCell(0);
+                secCell1.setCellValue("Criterio");
+                secCell1.setCellStyle(s.tableHeader);
+                Cell secCell2 = secRow.createCell(1);
+                secCell2.setCellValue("Nivel Evaluado");
+                secCell2.setCellStyle(s.tableHeader);
+
                 for (int i = 0; i < respuestas.size() && i < PREGUNTAS.length; i++) {
+                    boolean alt = i % 2 == 1;
                     Row r = sheet.createRow(rowIndex++);
-                    r.createCell(0).setCellValue(PREGUNTAS[i]);
-                    r.createCell(1).setCellValue(respuestas.get(i));
+                    Cell c0 = r.createCell(0);
+                    c0.setCellValue(PREGUNTAS[i]);
+                    c0.setCellStyle(alt ? s.cellAlt : s.cell);
+
+                    String val = respuestas.get(i) != null ? respuestas.get(i).trim() : "";
+                    Cell c1 = r.createCell(1);
+                    c1.setCellValue(val);
+                    c1.setCellStyle(s.estiloRiesgo(val, alt ? s.cellCenterAlt : s.cellCenter));
                 }
+            } else {
+                Row sinRespRow = sheet.createRow(rowIndex);
+                sinRespRow.setHeightInPoints(22);
+                Cell c0 = sinRespRow.createCell(0);
+                c0.setCellValue("Sin respuestas individuales registradas (entrevista anterior a la actualización)");
+                c0.setCellStyle(s.italicMuted);
+                Cell c1 = sinRespRow.createCell(1);
+                c1.setCellStyle(s.italicMuted);
+                sheet.addMergedRegion(new CellRangeAddress(rowIndex, rowIndex, 0, 1));
             }
 
-            sheet.autoSizeColumn(0);
-            sheet.autoSizeColumn(1);
+            ExcelStyleHelper.ajustarColumnasAuto(sheet, 2, 26, 58);
+            ExcelStyleHelper.configurarPaginaYFooter(sheet, false);
 
             workbook.write(out);
             return out.toByteArray();
@@ -183,17 +234,14 @@ public class ResultadoService implements
 
     @Override
     public byte[] exportarHistorialAlumno(Long alumnoId, Usuario solicitante) {
-        if (solicitante == null || (solicitante.getRol() != Role.ADMIN && solicitante.getRol() != Role.ADMIN_TUTOR && solicitante.getRol() != Role.TUTOR)) {
-            throw new UnauthorizedException("No tienes permiso para exportar el historial de entrevistas");
+        if (solicitante == null || (solicitante.getRol() != Role.ADMIN && solicitante.getRol() != Role.ADMIN_TUTOR)) {
+            throw new AccessDeniedException("No tienes permiso para exportar el historial de entrevistas");
         }
 
         Alumno alumno = studentRepositoryPort.findById(alumnoId)
                 .orElseThrow(() -> new ResourceNotFoundException("No se encontró el alumno con id: " + alumnoId));
 
         List<Entrevista> entrevistas = resultadoRepositoryPort.findHistorialByAlumnoId(alumnoId);
-        if (!entrevistas.isEmpty()) {
-            validarAcceso(entrevistas.get(0), solicitante);
-        }
 
         // Ordenadas cronológicamente por fecha ascendente
         List<Entrevista> ordenadas = entrevistas.stream()
@@ -226,109 +274,84 @@ public class ResultadoService implements
             }
         }
 
-        try (Workbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            Font boldFont = workbook.createFont();
-            boldFont.setBold(true);
-
-            CellStyle titleStyle = workbook.createCellStyle();
-            Font titleFont = workbook.createFont();
-            titleFont.setBold(true);
-            titleFont.setFontHeightInPoints((short) 13);
-            titleFont.setColor(IndexedColors.WHITE.getIndex());
-            titleStyle.setFont(titleFont);
-            titleStyle.setFillForegroundColor(IndexedColors.DARK_BLUE.getIndex());
-            titleStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-
-            CellStyle metaLabelStyle = workbook.createCellStyle();
-            metaLabelStyle.setFont(boldFont);
-
-            CellStyle tableHeaderStyle = workbook.createCellStyle();
-            tableHeaderStyle.setFont(boldFont);
-            tableHeaderStyle.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
-            tableHeaderStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            tableHeaderStyle.setBorderTop(BorderStyle.THIN);
-            tableHeaderStyle.setBorderBottom(BorderStyle.THIN);
-            tableHeaderStyle.setBorderLeft(BorderStyle.THIN);
-            tableHeaderStyle.setBorderRight(BorderStyle.THIN);
-
-            CellStyle cellStyle = workbook.createCellStyle();
-            cellStyle.setBorderTop(BorderStyle.THIN);
-            cellStyle.setBorderBottom(BorderStyle.THIN);
-            cellStyle.setBorderLeft(BorderStyle.THIN);
-            cellStyle.setBorderRight(BorderStyle.THIN);
-
-            CellStyle noRealizadaStyle = workbook.createCellStyle();
-            noRealizadaStyle.cloneStyleFrom(cellStyle);
-            Font italicFont = workbook.createFont();
-            italicFont.setColor(IndexedColors.GREY_50_PERCENT.getIndex());
-            italicFont.setItalic(true);
-            noRealizadaStyle.setFont(italicFont);
+        try (XSSFWorkbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Styles s = new Styles(workbook);
+            String nombreAlumno = ((alumno.getNombre() != null ? alumno.getNombre() : "") + " " +
+                    (alumno.getApellido() != null ? alumno.getApellido() : "")).trim();
+            String periodoAlumno = (alumno.getSemestre() != null && !alumno.getSemestre().isBlank())
+                    ? periodoAcademicoService.normalizar(alumno.getSemestre())
+                    : periodoAcademicoService.getPeriodoActivo();
+            String fechaGenStr = LocalDateTime.now().format(ExcelStyleHelper.FECHA_FMT);
+            String subtitulo = "Alumno: " + nombreAlumno + "   |   Periodo: " + periodoAlumno + "   |   Generado: " + fechaGenStr;
 
             // ==========================================
             // HOJA 1: RESUMEN DEL ALUMNO (Punto 9)
             // ==========================================
             Sheet sheet1 = workbook.createSheet("Resumen del Alumno");
-            int r1 = 0;
+            int r1 = ExcelStyleHelper.crearEncabezadoInstitucional(
+                    sheet1, s, "RESUMEN DEL ALUMNO - SMRE", subtitulo, 2);
 
-            Row titleRow1 = sheet1.createRow(r1++);
-            Cell tCell1 = titleRow1.createCell(0);
-            tCell1.setCellValue("RESUMEN DEL ALUMNO - SMRE");
-            tCell1.setCellStyle(titleStyle);
-            r1++; // Espacio
+            Row hdr1 = sheet1.createRow(r1++);
+            hdr1.setHeightInPoints(22);
+            Cell h1a = hdr1.createCell(0);
+            h1a.setCellValue("Campo");
+            h1a.setCellStyle(s.tableHeader);
+            Cell h1b = hdr1.createCell(1);
+            h1b.setCellValue("Detalle");
+            h1b.setCellStyle(s.tableHeader);
 
-            addRow(sheet1, r1++, metaLabelStyle, "Nombre del Alumno", alumno.getNombre() + " " + alumno.getApellido());
-            addRow(sheet1, r1++, metaLabelStyle, "Código del Alumno", alumno.getCodigo());
-            addRow(sheet1, r1++, metaLabelStyle, "Carrera Actual", alumno.getCarrera() != null ? alumno.getCarrera() : "No especificada");
-            addRow(sheet1, r1++, metaLabelStyle, "Carreras Anteriores (con ciclos)", carrerasAnterioresDetalle);
-            addRow(sheet1, r1++, metaLabelStyle, "Duración de la Carrera (Ciclos)", String.valueOf(duracionEsperada));
-            addRow(sheet1, r1++, metaLabelStyle, "Entrevistas Realizadas", String.valueOf(totalRealizadas));
-            addRow(sheet1, r1++, metaLabelStyle, "Entrevistas Esperadas", String.valueOf(duracionEsperada));
-            addRow(sheet1, r1++, metaLabelStyle, "Porcentaje de Entrevistas Realizadas", porcentajeStr + " (" + totalRealizadas + " de " + duracionEsperada + ")");
+            int f1 = 0;
+            addStyledRow(sheet1, r1++, f1++ % 2 == 1, s, "Nombre del Alumno", nombreAlumno, s.cell);
+            addStyledRow(sheet1, r1++, f1++ % 2 == 1, s, "Código del Alumno", alumno.getCodigo() != null ? alumno.getCodigo() : "", s.cell);
+            addStyledRow(sheet1, r1++, f1++ % 2 == 1, s, "Carrera Actual", alumno.getCarrera() != null ? alumno.getCarrera() : "No especificada", s.cell);
+            boolean altHist = f1++ % 2 == 1;
+            addStyledRow(sheet1, r1++, altHist, s, "Carreras Anteriores (con ciclos)", carrerasAnterioresDetalle, altHist ? s.cellWrapAlt : s.cellWrap);
+            addStyledRow(sheet1, r1++, f1++ % 2 == 1, s, "Duración de la Carrera (Ciclos)", String.valueOf(duracionEsperada), s.cellCenter);
+            addStyledRow(sheet1, r1++, f1++ % 2 == 1, s, "Entrevistas Realizadas", String.valueOf(totalRealizadas), s.cellCenter);
+            addStyledRow(sheet1, r1++, f1++ % 2 == 1, s, "Entrevistas Esperadas", String.valueOf(duracionEsperada), s.cellCenter);
+            addStyledRow(sheet1, r1++, f1++ % 2 == 1, s, "Porcentaje de Entrevistas Realizadas", porcentajeStr + " (" + totalRealizadas + " de " + duracionEsperada + ")", s.cellCenter);
 
-            sheet1.autoSizeColumn(0);
-            sheet1.autoSizeColumn(1);
+            ExcelStyleHelper.ajustarColumnasAuto(sheet1, 2, 28, 56);
+            ExcelStyleHelper.configurarPaginaYFooter(sheet1, false);
 
             // ==========================================
             // HOJA 2: ENTREVISTAS POR CICLO (Punto 9)
             // ==========================================
             Sheet sheet2 = workbook.createSheet("Entrevistas");
-            int r2 = 0;
-
-            Row titleRow2 = sheet2.createRow(r2++);
-            Cell tCell2 = titleRow2.createCell(0);
-            tCell2.setCellValue("DETALLE DE ENTREVISTAS POR CICLO DE LA CARRERA");
-            tCell2.setCellStyle(titleStyle);
-            r2++; // Espacio
-
             String[] headers = {
                     "Ciclo", "Carrera en ese ciclo", "Tutor y grupo",
                     "Id de la entrevista", "Fecha de la entrevista", "Estado", "Resultado de la entrevista"
             };
+            int r2 = ExcelStyleHelper.crearEncabezadoInstitucional(
+                    sheet2, s, "DETALLE DE ENTREVISTAS POR CICLO DE LA CARRERA", subtitulo, headers.length);
 
+            int headerRowIdx = r2;
             Row headerRow2 = sheet2.createRow(r2++);
+            headerRow2.setHeightInPoints(22);
             for (int col = 0; col < headers.length; col++) {
                 Cell c = headerRow2.createCell(col);
                 c.setCellValue(headers[col]);
-                c.setCellStyle(tableHeaderStyle);
+                c.setCellStyle(s.tableHeader);
             }
 
-            DateTimeFormatter dtf = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
             int totalCiclosFilas = Math.max(duracionEsperada, Math.max(ordenadas.size(), 1));
 
             for (int i = 1; i <= totalCiclosFilas; i++) {
                 Row row = sheet2.createRow(r2++);
+                boolean alt = (i - 1) % 2 == 1;
+                CellStyle base = alt ? s.cellAlt : s.cell;
+                CellStyle baseCenter = alt ? s.cellCenterAlt : s.cellCenter;
+                CellStyle baseWrap = alt ? s.cellWrapAlt : s.cellWrap;
                 int col = 0;
                 String cicloLabel = "Ciclo " + i;
 
                 if (i <= ordenadas.size()) {
                     Entrevista e = ordenadas.get(i - 1);
 
-                    // Col 0: Ciclo
                     Cell c0 = row.createCell(col++);
                     c0.setCellValue(cicloLabel);
-                    c0.setCellStyle(cellStyle);
+                    c0.setCellStyle(baseCenter);
 
-                    // Col 1: Carrera en ese ciclo
                     Cell c1 = row.createCell(col++);
                     String carreraEnCiclo = alumno.getCarrera();
                     if (!historialCarreras.isEmpty()) {
@@ -340,79 +363,67 @@ public class ResultadoService implements
                         }
                     }
                     c1.setCellValue(carreraEnCiclo != null ? carreraEnCiclo : "—");
-                    c1.setCellStyle(cellStyle);
+                    c1.setCellStyle(base);
 
-                    // Col 2: Tutor y grupo
                     Cell c2 = row.createCell(col++);
                     String tutorGrupo = (e.getTutorNombre() != null ? e.getTutorNombre() : "—")
                             + " (" + (alumno.getGrupo() != null ? alumno.getGrupo() : "—") + ")";
                     c2.setCellValue(tutorGrupo);
-                    c2.setCellStyle(cellStyle);
+                    c2.setCellStyle(base);
 
-                    // Col 3: Id de la entrevista
                     Cell c3 = row.createCell(col++);
                     c3.setCellValue(e.getId() != null ? String.valueOf(e.getId()) : "");
-                    c3.setCellStyle(cellStyle);
+                    c3.setCellStyle(baseCenter);
 
-                    // Col 4: Fecha de la entrevista
                     Cell c4 = row.createCell(col++);
-                    c4.setCellValue(e.getFecha() != null ? e.getFecha().format(dtf) : "");
-                    c4.setCellStyle(cellStyle);
+                    c4.setCellValue(e.getFecha() != null ? e.getFecha().format(ExcelStyleHelper.FECHA_FMT) : "-");
+                    c4.setCellStyle(baseCenter);
 
-                    // Col 5: Estado
                     Cell c5 = row.createCell(col++);
                     c5.setCellValue("Realizada");
-                    c5.setCellStyle(cellStyle);
+                    c5.setCellStyle(baseCenter);
 
-                    // Col 6: Resultado de la entrevista
                     Cell c6 = row.createCell(col++);
-                    String resStr = (e.getNivelRiesgo() != null ? e.getNivelRiesgo().name() : "")
+                    String nivel = e.getNivelRiesgo() != null ? e.getNivelRiesgo().name() : "";
+                    String resStr = nivel
                             + (e.getPuntajeTotal() > 0 ? " (" + e.getPuntajeTotal() + " pts)" : "")
                             + (e.getRecomendacion() != null ? " - " + e.getRecomendacion() : "");
                     c6.setCellValue(resStr.trim());
-                    c6.setCellStyle(cellStyle);
+                    c6.setCellStyle(s.estiloRiesgo(nivel, baseWrap));
                 } else {
-                    // Entrevista no realizada
-                    // Col 0: Ciclo
                     Cell c0 = row.createCell(col++);
                     c0.setCellValue(cicloLabel);
-                    c0.setCellStyle(cellStyle);
+                    c0.setCellStyle(baseCenter);
 
-                    // Col 1: Carrera en ese ciclo
                     Cell c1 = row.createCell(col++);
                     c1.setCellValue(alumno.getCarrera() != null ? alumno.getCarrera() : "—");
-                    c1.setCellStyle(cellStyle);
+                    c1.setCellStyle(base);
 
-                    // Col 2: Tutor y grupo
                     Cell c2 = row.createCell(col++);
                     c2.setCellValue("— (" + (alumno.getGrupo() != null ? alumno.getGrupo() : "—") + ")");
-                    c2.setCellStyle(cellStyle);
+                    c2.setCellStyle(base);
 
-                    // Col 3: Id de la entrevista (vacío)
                     Cell c3 = row.createCell(col++);
                     c3.setCellValue("");
-                    c3.setCellStyle(noRealizadaStyle);
+                    c3.setCellStyle(s.italicMuted);
 
-                    // Col 4: Fecha de la entrevista (vacía)
                     Cell c4 = row.createCell(col++);
                     c4.setCellValue("");
-                    c4.setCellStyle(noRealizadaStyle);
+                    c4.setCellStyle(s.italicMuted);
 
-                    // Col 5: Estado
                     Cell c5 = row.createCell(col++);
                     c5.setCellValue("No realizada");
-                    c5.setCellStyle(noRealizadaStyle);
+                    c5.setCellStyle(s.italicMuted);
 
-                    // Col 6: Resultado de la entrevista (vacío)
                     Cell c6 = row.createCell(col++);
                     c6.setCellValue("");
-                    c6.setCellStyle(noRealizadaStyle);
+                    c6.setCellStyle(s.italicMuted);
                 }
             }
 
-            for (int col = 0; col < headers.length; col++) {
-                sheet2.autoSizeColumn(col);
-            }
+            sheet2.createFreezePane(0, headerRowIdx + 1);
+            ExcelStyleHelper.ajustarColumnasAuto(sheet2, headers.length, 14, 46);
+            ExcelStyleHelper.configurarPaginaYFooter(sheet2, false);
 
             workbook.write(out);
             return out.toByteArray();
@@ -421,26 +432,91 @@ public class ResultadoService implements
         }
     }
 
-    private void addRow(Sheet sheet, int rowIndex, CellStyle labelStyle, String label, String value) {
+    private void addStyledRow(Sheet sheet, int rowIndex, boolean alt, Styles s, String label, String value, CellStyle customValStyle) {
         Row row = sheet.createRow(rowIndex);
         Cell labelCell = row.createCell(0);
         labelCell.setCellValue(label);
-        labelCell.setCellStyle(labelStyle);
+        labelCell.setCellStyle(alt ? s.boldAlt : s.bold);
+
         Cell valueCell = row.createCell(1);
-        valueCell.setCellValue(value);
-    }
-
-    private void validarAcceso(Entrevista entrevista, Usuario solicitante) {
-        boolean esAdmin = solicitante.getRol() == Role.ADMIN || solicitante.getRol() == Role.ADMIN_TUTOR;
-        boolean esTutorAsignado = (solicitante.getRol() == Role.TUTOR || solicitante.getRol() == Role.ADMIN_TUTOR)
-                && entrevista.getTutorId() != null
-                && entrevista.getTutorId().equals(solicitante.getId().toString());
-
-        if (!esAdmin && !esTutorAsignado) {
-            throw new UnauthorizedException(
-                    "No tienes permiso para ver esta entrevista");
+        valueCell.setCellValue(value != null ? value : "");
+        if (customValStyle == s.cell && alt) {
+            valueCell.setCellStyle(s.cellAlt);
+        } else if (customValStyle == s.cellCenter && alt) {
+            valueCell.setCellStyle(s.cellCenterAlt);
+        } else {
+            valueCell.setCellStyle(customValStyle);
         }
     }
+
+    private TutorAccessContext resolverAccesoTutor(Usuario solicitante, Long alumnoId) {
+        if (solicitante == null) {
+            throw new AccessDeniedException("No tienes acceso al historial de este alumno");
+        }
+        boolean esAdmin = solicitante.getRol() == Role.ADMIN || solicitante.getRol() == Role.ADMIN_TUTOR;
+        if (esAdmin) {
+            return new TutorAccessContext(true, true, solicitante.getId(), null);
+        }
+        if (solicitante.getRol() != Role.TUTOR) {
+            throw new AccessDeniedException("No tienes acceso al historial de este alumno");
+        }
+
+        Long usuarioId = solicitante.getId();
+        Long tutorEntityId = null;
+        if (jpaTutorRepository != null && solicitante.getEmail() != null) {
+            tutorEntityId = jpaTutorRepository.findAll().stream()
+                    .filter(t -> t.getEmail() != null && t.getEmail().equalsIgnoreCase(solicitante.getEmail()))
+                    .map(t -> t.getId())
+                    .findFirst()
+                    .orElse(null);
+        }
+
+        boolean habilitadoPeriodoActivo = true;
+        if (tutorPeriodoRepositoryPort != null && tutorEntityId != null) {
+            String periodoActivo = periodoAcademicoService.getPeriodoActivo();
+            habilitadoPeriodoActivo = tutorPeriodoRepositoryPort.findByTutorId(tutorEntityId).stream()
+                    .anyMatch(tp -> tp.isHabilitado() && periodoAcademicoService.sonEquivalentes(tp.getPeriodo(), periodoActivo));
+        }
+
+        boolean accesoPorPeriodoActivo = false;
+        if (habilitadoPeriodoActivo && alumnoId != null && studentRepositoryPort != null && assignmentRepositoryPort != null) {
+            Alumno alumno = studentRepositoryPort.findById(alumnoId).orElse(null);
+            if (alumno != null) {
+                final Long uId = usuarioId;
+                final Long tId = tutorEntityId;
+                List<Assignment> asignacionesTutor = assignmentRepositoryPort.findAll().stream()
+                        .filter(asg -> esMismoTutorId(asg.getTutorId(), uId, tId))
+                        .toList();
+                accesoPorPeriodoActivo = periodoAcademicoService.alumnoEsVisibleParaTutor(
+                        alumno, asignacionesTutor, uId, tId);
+            }
+        }
+
+        return new TutorAccessContext(false, accesoPorPeriodoActivo, usuarioId, tutorEntityId);
+    }
+
+    private boolean esEntrevistaDelTutor(Entrevista e, TutorAccessContext ctx) {
+        if (e == null || e.getTutorId() == null) return false;
+        Long eTutorId = parseLongSafe(e.getTutorId());
+        return esMismoTutorId(eTutorId, ctx.usuarioId, ctx.tutorEntityId);
+    }
+
+    private boolean esMismoTutorId(Long idEnRegistro, Long usuarioId, Long tutorEntityId) {
+        if (idEnRegistro == null) return false;
+        return (usuarioId != null && idEnRegistro.equals(usuarioId))
+                || (tutorEntityId != null && idEnRegistro.equals(tutorEntityId));
+    }
+
+    private Long parseLongSafe(String val) {
+        if (val == null || val.isBlank()) return null;
+        try {
+            return Long.parseLong(val.trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private record TutorAccessContext(boolean esAdmin, boolean accesoPorPeriodoActivo, Long usuarioId, Long tutorEntityId) {}
 
     private ResultadoResponseDto toResponse(Entrevista entrevista) {
         return ResultadoResponseDto.builder()

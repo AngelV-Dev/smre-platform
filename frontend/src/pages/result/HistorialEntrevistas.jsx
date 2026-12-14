@@ -3,10 +3,15 @@ import { useParams, useNavigate } from "react-router-dom";
 import Semaforo from "../../components/shared/Semaforo";
 import TablaGenerica from "../../components/shared/TablaGenerica";
 import api from "../../api/axiosInstance";
+import { useAuth } from "../../context/AuthContext";
 
 export default function HistorialEntrevistas() {
   const { alumnoId } = useParams();
   const navigate = useNavigate();
+  const { auth } = useAuth();
+  const user = auth?.user;
+  const rawRole = (user?.role || user?.rol || "").toUpperCase().trim();
+  const isAdmin = rawRole === "ADMIN" || rawRole === "ADMIN_TUTOR";
   const [historial, setHistorial] = useState([]);
   const [alumno, setAlumno] = useState(null);
   const [cargando, setCargando] = useState(true);
@@ -42,7 +47,13 @@ export default function HistorialEntrevistas() {
           setHistorial(data.entrevistas ?? []);
         }
       })
-      .catch(() => setError("No se pudo cargar el historial."))
+      .catch((err) => {
+        if (err.response?.status === 403) {
+          setError(err.response?.data?.message || "No tienes acceso al historial de este alumno");
+        } else {
+          setError("No se pudo cargar el historial.");
+        }
+      })
       .finally(() => setCargando(false));
   }, [alumnoId]);
 
@@ -130,7 +141,7 @@ export default function HistorialEntrevistas() {
           )}
         </div>
         <div style={{ display: "flex", gap: "10px" }}>
-          <button
+          {isAdmin && (<button
             onClick={handleExportarExcel}
             disabled={exportando}
             style={{
@@ -147,7 +158,7 @@ export default function HistorialEntrevistas() {
             }}
           >
             📊 {exportando ? "Descargando..." : "Descargar Excel General"}
-          </button>
+          </button>)}
           <button
             onClick={() => navigate(-1)}
             style={{ backgroundColor: "var(--color-secondary)", color: "white", padding: "8px 16px", borderRadius: "6px", fontSize: "12px", fontWeight: "600" }}
