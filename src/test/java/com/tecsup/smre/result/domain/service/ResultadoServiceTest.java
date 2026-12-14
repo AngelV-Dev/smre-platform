@@ -20,6 +20,7 @@ import com.tecsup.smre.student.domain.model.Alumno;
 import com.tecsup.smre.student.domain.port.out.StudentRepositoryPort;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 
@@ -207,13 +208,13 @@ class ResultadoServiceTest {
             assertNotNull(sheet2, "Debe contener la Hoja 2: Entrevistas");
             assertEquals("DETALLE DE ENTREVISTAS POR CICLO DE LA CARRERA", sheet2.getRow(0).getCell(0).getStringCellValue());
 
-            // Fila 0: Título, Fila 1: Espacio, Fila 2: Cabecera ("Ciclo", ..., "Estado")
-            // Fila 3: Ciclo 1 (realizada)
-            assertEquals("Realizada", sheet2.getRow(3).getCell(5).getStringCellValue());
-            // Fila 4: Ciclo 2 (realizada)
+            // Fila 0: Título, Fila 1: Subtítulo, Fila 2: Espacio, Fila 3: Cabecera ("Ciclo", ..., "Estado")
+            // Fila 4: Ciclo 1 (realizada)
             assertEquals("Realizada", sheet2.getRow(4).getCell(5).getStringCellValue());
-            // Fila 5: Ciclo 3 (no realizada)
-            assertEquals("No realizada", sheet2.getRow(5).getCell(5).getStringCellValue());
+            // Fila 5: Ciclo 2 (realizada)
+            assertEquals("Realizada", sheet2.getRow(5).getCell(5).getStringCellValue());
+            // Fila 6: Ciclo 3 (no realizada)
+            assertEquals("No realizada", sheet2.getRow(6).getCell(5).getStringCellValue());
         }
     }
 
@@ -366,5 +367,78 @@ class ResultadoServiceTest {
 
         Usuario adminTutor = Usuario.builder().id(2L).rol(Role.ADMIN_TUTOR).build();
         assertEquals(1, service.getHistorial(10L, adminTutor).size());
+    }
+
+    @Test
+    void exportarIndividualEHistorialConFormatoFormalYSinRespuestas() throws Exception {
+        LocalDateTime fechaFija = LocalDateTime.of(2026, 4, 15, 14, 30);
+        Entrevista sinRespuestas = Entrevista.builder()
+                .id(77L)
+                .alumnoId("10")
+                .alumnoNombre("Juana")
+                .alumnoApellido("Perez")
+                .tutorId("99")
+                .tutorNombre("Karina Salas")
+                .puntajeTotal(35)
+                .nivelRiesgo(NivelRiesgo.ALTO)
+                .recomendacion("Seguimiento semanal")
+                .observaciones("Sin observaciones adicionales")
+                .fecha(fechaFija)
+                .respuestas(null)
+                .build();
+
+        Alumno alumno = Alumno.builder()
+                .id(10L).codigo("2026001").nombre("Juana").apellido("Perez")
+                .carrera("Diseño y Desarrollo de Software").semestre("2026-I").grupo("A").build();
+
+        when(repositoryPort.findById(77L)).thenReturn(Optional.of(sinRespuestas));
+        when(studentRepositoryPort.findById(10L)).thenReturn(Optional.of(alumno));
+        when(repositoryPort.findHistorialByAlumnoId(10L)).thenReturn(List.of(sinRespuestas));
+        when(carreraService.obtenerDuracionPorCarrera("Diseño y Desarrollo de Software")).thenReturn(6);
+
+        Usuario admin = Usuario.builder().id(1L).rol(Role.ADMIN).build();
+
+        // 1. Excel individual de entrevista sin respuestas
+        byte[] bytesIndividual = service.exportar(77L, admin);
+        try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(bytesIndividual))) {
+            Sheet sheet = wb.getSheet("Entrevista");
+            assertNotNull(sheet);
+            assertEquals("Documento confidencial - uso interno", sheet.getFooter().getLeft());
+            assertFalse(sheet.getPrintSetup().getLandscape());
+
+            boolean encontroFecha = false;
+            boolean encontroSinRespuestas = false;
+            boolean encontroCabeceraCriterio = false;
+            for (int r = 0; r <= sheet.getLastRowNum(); r++) {
+                var row = sheet.getRow(r);
+                if (row == null) continue;
+                for (int c = 0; c < row.getLastCellNum(); c++) {
+                    var cell = row.getCell(c);
+                    if (cell == null) continue;
+                    String txt = cell.toString();
+                    if ("15/04/2026 14:30".equals(txt)) encontroFecha = true;
+                    if (txt.contains("Sin respuestas individuales registradas")) encontroSinRespuestas = true;
+                    if ("Criterio".equals(txt)) encontroCabeceraCriterio = true;
+                }
+            }
+            assertTrue(encontroFecha, "La fecha debe tener formato dd/MM/yyyy HH:mm");
+            assertTrue(encontroSinRespuestas, "Debe mostrar el mensaje de sin respuestas individuales");
+            assertFalse(encontroCabeceraCriterio, "No debe mostrar tabla Criterio/Nivel Evaluado vacía");
+        }
+
+        // 2. Excel historial del alumno
+        byte[] bytesHistorial = service.exportarHistorialAlumno(10L, admin);
+        try (Workbook wb = WorkbookFactory.create(new ByteArrayInputStream(bytesHistorial))) {
+            Sheet s1 = wb.getSheet("Resumen del Alumno");
+            Sheet s2 = wb.getSheet("Entrevistas");
+            assertNotNull(s1);
+            assertNotNull(s2);
+            assertEquals("Documento confidencial - uso interno", s1.getFooter().getLeft());
+            assertEquals("Documento confidencial - uso interno", s2.getFooter().getLeft());
+            assertFalse(s1.getPrintSetup().getLandscape());
+            assertFalse(s2.getPrintSetup().getLandscape());
+            assertEquals("15/04/2026 14:30", s2.getRow(4).getCell(4).getStringCellValue());
+            assertEquals(4, s2.getPaneInformation().getHorizontalSplitTopRow());
+        }
     }
 }

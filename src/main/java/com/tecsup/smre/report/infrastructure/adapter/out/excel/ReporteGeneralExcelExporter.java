@@ -1,25 +1,21 @@
 package com.tecsup.smre.report.infrastructure.adapter.out.excel;
 
+import com.tecsup.smre.common.excel.ExcelStyleHelper;
+import com.tecsup.smre.common.excel.ExcelStyleHelper.Styles;
 import com.tecsup.smre.report.application.dto.response.ReporteGeneralData;
 import com.tecsup.smre.report.application.dto.response.ReporteGeneralData.*;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.ss.util.CellRangeAddress;
-import org.apache.poi.xssf.usermodel.XSSFCellStyle;
-import org.apache.poi.xssf.usermodel.XSSFColor;
-import org.apache.poi.xssf.usermodel.XSSFFont;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 @Component
 public class ReporteGeneralExcelExporter {
-
-    private static final DateTimeFormatter FECHA_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
 
     public byte[] exportar(ReporteGeneralData data, boolean incluirDetalle) {
         try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -54,7 +50,7 @@ public class ReporteGeneralExcelExporter {
 
         Object[][] filas = {
                 {"Periodo académico", data.getPeriodo(), "Periodo seleccionado para el consolidado"},
-                {"Fecha y hora de generación", data.getFechaGeneracion() != null ? data.getFechaGeneracion().format(FECHA_FMT) : "-", "Hora del servidor"},
+                {"Fecha y hora de generación", data.getFechaGeneracion() != null ? data.getFechaGeneracion().format(ExcelStyleHelper.FECHA_FMT) : "-", "Hora del servidor"},
                 {"Generado por", data.getGeneradoPor(), "Usuario solicitante"},
                 {"Total de alumnos del periodo", data.getTotalAlumnos(), "Alumnos activos pertenecientes al periodo"},
                 {"Alumnos entrevistados", data.getAlumnosEntrevistados(), "Con al menos una entrevista en el periodo"},
@@ -391,30 +387,9 @@ public class ReporteGeneralExcelExporter {
     }
 
     private int crearEncabezadoInstitucional(Sheet sheet, Styles s, String titulo, ReporteGeneralData data, int numCols) {
-        int lastCol = Math.max(1, numCols - 1);
-        Row r0 = sheet.createRow(0);
-        r0.setHeightInPoints(26);
-        for (int c = 0; c <= lastCol; c++) {
-            Cell cell = r0.createCell(c);
-            if (c == 0) cell.setCellValue("TECSUP - SMRE | " + titulo);
-            cell.setCellStyle(s.bannerTitle);
-        }
-        sheet.addMergedRegion(new CellRangeAddress(0, 0, 0, lastCol));
-
-        Row r1 = sheet.createRow(1);
-        for (int c = 0; c <= lastCol; c++) {
-            Cell cell = r1.createCell(c);
-            if (c == 0) {
-                String fechaStr = data.getFechaGeneracion() != null ? data.getFechaGeneracion().format(FECHA_FMT) : "-";
-                cell.setCellValue("Periodo: " + data.getPeriodo() + "   |   Generado: " + fechaStr + "   |   Por: " + data.getGeneradoPor());
-            }
-            cell.setCellStyle(s.bannerSub);
-        }
-        sheet.addMergedRegion(new CellRangeAddress(1, 1, 0, lastCol));
-
-        // Fila 2 en blanco como separador
-        sheet.createRow(2);
-        return 3;
+        String fechaStr = data.getFechaGeneracion() != null ? data.getFechaGeneracion().format(ExcelStyleHelper.FECHA_FMT) : "-";
+        String sub = "Periodo: " + data.getPeriodo() + "   |   Generado: " + fechaStr + "   |   Por: " + data.getGeneradoPor();
+        return ExcelStyleHelper.crearEncabezadoInstitucional(sheet, s, "TECSUP - SMRE | " + titulo, sub, numCols);
     }
 
     private void crearFilaCabecera(Sheet sheet, int rowIdx, String[] cols, Styles s) {
@@ -440,16 +415,7 @@ public class ReporteGeneralExcelExporter {
     }
 
     private void configurarPaginaYFooter(Sheet sheet) {
-        Footer footer = sheet.getFooter();
-        footer.setLeft("Documento confidencial - uso interno");
-        footer.setRight("Página " + org.apache.poi.hssf.usermodel.HeaderFooter.page()
-                + " de " + org.apache.poi.hssf.usermodel.HeaderFooter.numPages());
-
-        sheet.setFitToPage(true);
-        PrintSetup ps = sheet.getPrintSetup();
-        ps.setLandscape(true);
-        ps.setFitWidth((short) 1);
-        ps.setFitHeight((short) 0);
+        ExcelStyleHelper.configurarPaginaYFooter(sheet, true);
     }
 
     private void crearCelda(Row r, int col, String val, CellStyle style) {
@@ -478,148 +444,5 @@ public class ReporteGeneralExcelExporter {
             c.setCellValue("-");
         }
         c.setCellStyle(style);
-    }
-
-    private static class Styles {
-        final XSSFCellStyle bannerTitle;
-        final XSSFCellStyle bannerSub;
-        final XSSFCellStyle tableHeader;
-        final XSSFCellStyle cell;
-        final XSSFCellStyle cellAlt;
-        final XSSFCellStyle cellCenter;
-        final XSSFCellStyle cellCenterAlt;
-        final XSSFCellStyle cellWrap;
-        final XSSFCellStyle cellWrapAlt;
-        final XSSFCellStyle bold;
-        final XSSFCellStyle boldAlt;
-        final XSSFCellStyle integer;
-        final XSSFCellStyle intAlt;
-        final XSSFCellStyle pct;
-        final XSSFCellStyle pctAlt;
-        final XSSFCellStyle date;
-        final XSSFCellStyle dateAlt;
-        final XSSFCellStyle totalLabel;
-        final XSSFCellStyle totalInt;
-        final XSSFCellStyle totalPct;
-
-        Styles(XSSFWorkbook wb) {
-            DataFormat df = wb.createDataFormat();
-            short intFmt = df.getFormat("#,##0");
-            short pctFmt = df.getFormat("0.0%");
-            short dateFmt = df.getFormat("dd/MM/yyyy HH:mm");
-
-            XSSFColor navy = new XSSFColor(new byte[]{(byte) 27, (byte) 54, (byte) 93}, null);
-            XSSFColor slateLight = new XSSFColor(new byte[]{(byte) 226, (byte) 232, (byte) 240}, null);
-            XSSFColor zebra = new XSSFColor(new byte[]{(byte) 248, (byte) 250, (byte) 252}, null);
-            XSSFColor totalBg = new XSSFColor(new byte[]{(byte) 219, (byte) 234, (byte) 254}, null);
-            XSSFColor headerDark = new XSSFColor(new byte[]{(byte) 30, (byte) 64, (byte) 115}, null);
-
-            XSSFFont whiteBold12 = wb.createFont();
-            whiteBold12.setBold(true);
-            whiteBold12.setFontHeightInPoints((short) 12);
-            whiteBold12.setColor(IndexedColors.WHITE.getIndex());
-
-            XSSFFont whiteBold10 = wb.createFont();
-            whiteBold10.setBold(true);
-            whiteBold10.setFontHeightInPoints((short) 10);
-            whiteBold10.setColor(IndexedColors.WHITE.getIndex());
-
-            XSSFFont boldFont = wb.createFont();
-            boldFont.setBold(true);
-            boldFont.setFontHeightInPoints((short) 10);
-
-            XSSFFont regularFont = wb.createFont();
-            regularFont.setFontHeightInPoints((short) 10);
-
-            bannerTitle = wb.createCellStyle();
-            bannerTitle.setFont(whiteBold12);
-            bannerTitle.setFillForegroundColor(navy);
-            bannerTitle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            bannerTitle.setVerticalAlignment(VerticalAlignment.CENTER);
-
-            bannerSub = wb.createCellStyle();
-            bannerSub.setFont(boldFont);
-            bannerSub.setFillForegroundColor(slateLight);
-            bannerSub.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-
-            tableHeader = wb.createCellStyle();
-            tableHeader.setFont(whiteBold10);
-            tableHeader.setFillForegroundColor(headerDark);
-            tableHeader.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            tableHeader.setAlignment(HorizontalAlignment.CENTER);
-            tableHeader.setVerticalAlignment(VerticalAlignment.CENTER);
-            aplicarBordes(tableHeader);
-
-            cell = crearBase(wb, regularFont, null);
-            cellAlt = crearBase(wb, regularFont, zebra);
-
-            cellCenter = crearBase(wb, regularFont, null);
-            cellCenter.setAlignment(HorizontalAlignment.CENTER);
-            cellCenterAlt = crearBase(wb, regularFont, zebra);
-            cellCenterAlt.setAlignment(HorizontalAlignment.CENTER);
-
-            cellWrap = crearBase(wb, regularFont, null);
-            cellWrap.setWrapText(true);
-            cellWrapAlt = crearBase(wb, regularFont, zebra);
-            cellWrapAlt.setWrapText(true);
-
-            bold = crearBase(wb, boldFont, null);
-            boldAlt = crearBase(wb, boldFont, zebra);
-
-            integer = crearBase(wb, regularFont, null);
-            integer.setDataFormat(intFmt);
-            integer.setAlignment(HorizontalAlignment.RIGHT);
-            intAlt = crearBase(wb, regularFont, zebra);
-            intAlt.setDataFormat(intFmt);
-            intAlt.setAlignment(HorizontalAlignment.RIGHT);
-
-            pct = crearBase(wb, regularFont, null);
-            pct.setDataFormat(pctFmt);
-            pct.setAlignment(HorizontalAlignment.RIGHT);
-            pctAlt = crearBase(wb, regularFont, zebra);
-            pctAlt.setDataFormat(pctFmt);
-            pctAlt.setAlignment(HorizontalAlignment.RIGHT);
-
-            date = crearBase(wb, regularFont, null);
-            date.setDataFormat(dateFmt);
-            date.setAlignment(HorizontalAlignment.CENTER);
-            dateAlt = crearBase(wb, regularFont, zebra);
-            dateAlt.setDataFormat(dateFmt);
-            dateAlt.setAlignment(HorizontalAlignment.CENTER);
-
-            totalLabel = crearBase(wb, boldFont, totalBg);
-            totalLabel.setBorderTop(BorderStyle.MEDIUM);
-            totalInt = crearBase(wb, boldFont, totalBg);
-            totalInt.setDataFormat(intFmt);
-            totalInt.setAlignment(HorizontalAlignment.RIGHT);
-            totalInt.setBorderTop(BorderStyle.MEDIUM);
-            totalPct = crearBase(wb, boldFont, totalBg);
-            totalPct.setDataFormat(pctFmt);
-            totalPct.setAlignment(HorizontalAlignment.RIGHT);
-            totalPct.setBorderTop(BorderStyle.MEDIUM);
-        }
-
-        private XSSFCellStyle crearBase(XSSFWorkbook wb, XSSFFont font, XSSFColor bg) {
-            XSSFCellStyle st = wb.createCellStyle();
-            st.setFont(font);
-            st.setVerticalAlignment(VerticalAlignment.CENTER);
-            if (bg != null) {
-                st.setFillForegroundColor(bg);
-                st.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            }
-            aplicarBordes(st);
-            return st;
-        }
-
-        private void aplicarBordes(CellStyle st) {
-            st.setBorderTop(BorderStyle.THIN);
-            st.setBorderBottom(BorderStyle.THIN);
-            st.setBorderLeft(BorderStyle.THIN);
-            st.setBorderRight(BorderStyle.THIN);
-            st.setTopBorderColor(IndexedColors.GREY_25_PERCENT.getIndex());
-            st.setBottomBorderColor(IndexedColors.GREY_25_PERCENT.getIndex());
-            st.setLeftBorderColor(IndexedColors.GREY_25_PERCENT.getIndex());
-            st.setRightBorderColor(IndexedColors.GREY_25_PERCENT.getIndex());
-        }
     }
 }
