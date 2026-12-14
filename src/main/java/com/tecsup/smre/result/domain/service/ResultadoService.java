@@ -1,8 +1,11 @@
 package com.tecsup.smre.result.domain.service;
 
+import com.tecsup.smre.assignment.domain.model.Assignment;
+import com.tecsup.smre.assignment.domain.port.out.AssignmentRepositoryPort;
 import com.tecsup.smre.auth.domain.model.Role;
 import com.tecsup.smre.auth.domain.model.Usuario;
 import com.tecsup.smre.career.domain.service.CarreraService;
+import com.tecsup.smre.common.service.PeriodoAcademicoService;
 import com.tecsup.smre.exception.ResourceNotFoundException;
 import org.springframework.security.access.AccessDeniedException;
 import com.tecsup.smre.interview.domain.model.Entrevista;
@@ -14,6 +17,8 @@ import com.tecsup.smre.result.domain.port.in.GetResultadoEntrevistaUseCase;
 import com.tecsup.smre.result.domain.port.out.ResultadoRepositoryPort;
 import com.tecsup.smre.student.domain.model.Alumno;
 import com.tecsup.smre.student.domain.port.out.StudentRepositoryPort;
+import com.tecsup.smre.user.domain.port.out.TutorPeriodoRepositoryPort;
+import com.tecsup.smre.user.infrastructure.adapter.out.persistence.JpaTutorRepository;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
@@ -45,21 +50,40 @@ public class ResultadoService implements
     private final StudentRepositoryPort studentRepositoryPort;
     private final CarreraService carreraService;
     private final com.tecsup.smre.student.infrastructure.adapter.out.persistence.JpaAlumnoCarreraHistorialRepository carreraHistorialRepository;
+    private final PeriodoAcademicoService periodoAcademicoService;
+    private final AssignmentRepositoryPort assignmentRepositoryPort;
+    private final JpaTutorRepository jpaTutorRepository;
+    private final TutorPeriodoRepositoryPort tutorPeriodoRepositoryPort;
 
     public ResultadoService(ResultadoRepositoryPort resultadoRepositoryPort,
                             StudentRepositoryPort studentRepositoryPort,
                             CarreraService carreraService) {
-        this(resultadoRepositoryPort, studentRepositoryPort, carreraService, null);
+        this(resultadoRepositoryPort, studentRepositoryPort, carreraService, null, null, null, null, null);
     }
 
     public ResultadoService(ResultadoRepositoryPort resultadoRepositoryPort,
                             StudentRepositoryPort studentRepositoryPort,
                             CarreraService carreraService,
                             com.tecsup.smre.student.infrastructure.adapter.out.persistence.JpaAlumnoCarreraHistorialRepository carreraHistorialRepository) {
+        this(resultadoRepositoryPort, studentRepositoryPort, carreraService, carreraHistorialRepository, null, null, null, null);
+    }
+
+    public ResultadoService(ResultadoRepositoryPort resultadoRepositoryPort,
+                            StudentRepositoryPort studentRepositoryPort,
+                            CarreraService carreraService,
+                            com.tecsup.smre.student.infrastructure.adapter.out.persistence.JpaAlumnoCarreraHistorialRepository carreraHistorialRepository,
+                            PeriodoAcademicoService periodoAcademicoService,
+                            AssignmentRepositoryPort assignmentRepositoryPort,
+                            JpaTutorRepository jpaTutorRepository,
+                            TutorPeriodoRepositoryPort tutorPeriodoRepositoryPort) {
         this.resultadoRepositoryPort = resultadoRepositoryPort;
         this.studentRepositoryPort = studentRepositoryPort;
         this.carreraService = carreraService;
         this.carreraHistorialRepository = carreraHistorialRepository;
+        this.periodoAcademicoService = periodoAcademicoService != null ? periodoAcademicoService : new PeriodoAcademicoService();
+        this.assignmentRepositoryPort = assignmentRepositoryPort;
+        this.jpaTutorRepository = jpaTutorRepository;
+        this.tutorPeriodoRepositoryPort = tutorPeriodoRepositoryPort;
     }
 
     @Override
@@ -68,21 +92,34 @@ public class ResultadoService implements
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "No existe la entrevista con id: " + entrevistaId));
 
-        validarAcceso(entrevista, solicitante);
+        Long alumnoId = parseLongSafe(entrevista.getAlumnoId());
+        TutorAccessContext ctx = resolverAccesoTutor(solicitante, alumnoId);
+        if (!ctx.esAdmin && !ctx.accesoPorPeriodoActivo && !esEntrevistaDelTutor(entrevista, ctx)) {
+            throw new AccessDeniedException("No tienes acceso al historial de este alumno");
+        }
         return toResponse(entrevista);
     }
 
     @Override
     public List<ResultadoResponseDto> getHistorial(Long alumnoId, Usuario solicitante) {
+        TutorAccessContext ctx = resolverAccesoTutor(solicitante, alumnoId);
         List<Entrevista> entrevistas = resultadoRepositoryPort.findHistorialByAlumnoId(alumnoId);
 
-        // El historial es por alumno: si hay al menos una entrevista, basta validar acceso con la primera
-        // (todas pertenecen al mismo alumno/tutor en este flujo).
-        if (!entrevistas.isEmpty()) {
-            validarAcceso(entrevistas.get(0), solicitante);
+        if (ctx.esAdmin || ctx.accesoPorPeriodoActivo) {
+            return entrevistas.stream()
+                    .map(this::toResponse)
+                    .toList();
         }
 
-        return entrevistas.stream()
+        List<Entrevista> propias = entrevistas.stream()
+                .filter(e -> esEntrevistaDelTutor(e, ctx))
+                .toList();
+
+        if (propias.isEmpty()) {
+            throw new AccessDeniedException("No tienes acceso al historial de este alumno");
+        }
+
+        return propias.stream()
                 .map(this::toResponse)
                 .toList();
     }
@@ -183,7 +220,7 @@ public class ResultadoService implements
 
     @Override
     public byte[] exportarHistorialAlumno(Long alumnoId, Usuario solicitante) {
-        if (solicitante == null || (solicitante.getRol() != Role.ADMIN && solicitante.getRol() != Role.ADMIN_TUTOR && solicitante.getRol() != Role.TUTOR)) {
+        if (solicitante == null || (solicitante.getRol() != Role.ADMIN && solicitante.getRol() != Role.ADMIN_TUTOR)) {
             throw new AccessDeniedException("No tienes permiso para exportar el historial de entrevistas");
         }
 
@@ -191,9 +228,6 @@ public class ResultadoService implements
                 .orElseThrow(() -> new ResourceNotFoundException("No se encontró el alumno con id: " + alumnoId));
 
         List<Entrevista> entrevistas = resultadoRepositoryPort.findHistorialByAlumnoId(alumnoId);
-        if (!entrevistas.isEmpty()) {
-            validarAcceso(entrevistas.get(0), solicitante);
-        }
 
         // Ordenadas cronológicamente por fecha ascendente
         List<Entrevista> ordenadas = entrevistas.stream()
@@ -430,17 +464,74 @@ public class ResultadoService implements
         valueCell.setCellValue(value);
     }
 
-    private void validarAcceso(Entrevista entrevista, Usuario solicitante) {
+    private TutorAccessContext resolverAccesoTutor(Usuario solicitante, Long alumnoId) {
+        if (solicitante == null) {
+            throw new AccessDeniedException("No tienes acceso al historial de este alumno");
+        }
         boolean esAdmin = solicitante.getRol() == Role.ADMIN || solicitante.getRol() == Role.ADMIN_TUTOR;
-        boolean esTutorAsignado = (solicitante.getRol() == Role.TUTOR || solicitante.getRol() == Role.ADMIN_TUTOR)
-                && entrevista.getTutorId() != null
-                && entrevista.getTutorId().equals(solicitante.getId().toString());
+        if (esAdmin) {
+            return new TutorAccessContext(true, true, solicitante.getId(), null);
+        }
+        if (solicitante.getRol() != Role.TUTOR) {
+            throw new AccessDeniedException("No tienes acceso al historial de este alumno");
+        }
 
-        if (!esAdmin && !esTutorAsignado) {
-            throw new AccessDeniedException(
-                    "No tienes permiso para ver esta entrevista");
+        Long usuarioId = solicitante.getId();
+        Long tutorEntityId = null;
+        if (jpaTutorRepository != null && solicitante.getEmail() != null) {
+            tutorEntityId = jpaTutorRepository.findAll().stream()
+                    .filter(t -> t.getEmail() != null && t.getEmail().equalsIgnoreCase(solicitante.getEmail()))
+                    .map(t -> t.getId())
+                    .findFirst()
+                    .orElse(null);
+        }
+
+        boolean habilitadoPeriodoActivo = true;
+        if (tutorPeriodoRepositoryPort != null && tutorEntityId != null) {
+            String periodoActivo = periodoAcademicoService.getPeriodoActivo();
+            habilitadoPeriodoActivo = tutorPeriodoRepositoryPort.findByTutorId(tutorEntityId).stream()
+                    .anyMatch(tp -> tp.isHabilitado() && periodoAcademicoService.sonEquivalentes(tp.getPeriodo(), periodoActivo));
+        }
+
+        boolean accesoPorPeriodoActivo = false;
+        if (habilitadoPeriodoActivo && alumnoId != null && studentRepositoryPort != null && assignmentRepositoryPort != null) {
+            Alumno alumno = studentRepositoryPort.findById(alumnoId).orElse(null);
+            if (alumno != null) {
+                final Long uId = usuarioId;
+                final Long tId = tutorEntityId;
+                List<Assignment> asignacionesTutor = assignmentRepositoryPort.findAll().stream()
+                        .filter(asg -> esMismoTutorId(asg.getTutorId(), uId, tId))
+                        .toList();
+                accesoPorPeriodoActivo = periodoAcademicoService.alumnoEsVisibleParaTutor(
+                        alumno, asignacionesTutor, uId, tId);
+            }
+        }
+
+        return new TutorAccessContext(false, accesoPorPeriodoActivo, usuarioId, tutorEntityId);
+    }
+
+    private boolean esEntrevistaDelTutor(Entrevista e, TutorAccessContext ctx) {
+        if (e == null || e.getTutorId() == null) return false;
+        Long eTutorId = parseLongSafe(e.getTutorId());
+        return esMismoTutorId(eTutorId, ctx.usuarioId, ctx.tutorEntityId);
+    }
+
+    private boolean esMismoTutorId(Long idEnRegistro, Long usuarioId, Long tutorEntityId) {
+        if (idEnRegistro == null) return false;
+        return (usuarioId != null && idEnRegistro.equals(usuarioId))
+                || (tutorEntityId != null && idEnRegistro.equals(tutorEntityId));
+    }
+
+    private Long parseLongSafe(String val) {
+        if (val == null || val.isBlank()) return null;
+        try {
+            return Long.parseLong(val.trim());
+        } catch (NumberFormatException ex) {
+            return null;
         }
     }
+
+    private record TutorAccessContext(boolean esAdmin, boolean accesoPorPeriodoActivo, Long usuarioId, Long tutorEntityId) {}
 
     private ResultadoResponseDto toResponse(Entrevista entrevista) {
         return ResultadoResponseDto.builder()

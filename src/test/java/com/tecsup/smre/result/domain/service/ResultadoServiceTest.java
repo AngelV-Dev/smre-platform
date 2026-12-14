@@ -1,9 +1,16 @@
 package com.tecsup.smre.result.domain.service;
 
+import com.tecsup.smre.assignment.domain.model.Assignment;
+import com.tecsup.smre.assignment.domain.port.out.AssignmentRepositoryPort;
 import com.tecsup.smre.auth.domain.model.Role;
 import com.tecsup.smre.auth.domain.model.Usuario;
 import com.tecsup.smre.career.domain.service.CarreraService;
+import com.tecsup.smre.common.service.PeriodoAcademicoService;
 import com.tecsup.smre.exception.ResourceNotFoundException;
+import com.tecsup.smre.user.domain.model.TutorPeriodo;
+import com.tecsup.smre.user.domain.port.out.TutorPeriodoRepositoryPort;
+import com.tecsup.smre.user.infrastructure.adapter.out.persistence.JpaTutorRepository;
+import com.tecsup.smre.user.infrastructure.adapter.out.persistence.TutorEntity;
 import org.springframework.security.access.AccessDeniedException;
 import com.tecsup.smre.interview.domain.model.Entrevista;
 import com.tecsup.smre.interview.domain.model.NivelRiesgo;
@@ -208,5 +215,156 @@ class ResultadoServiceTest {
             // Fila 5: Ciclo 3 (no realizada)
             assertEquals("No realizada", sheet2.getRow(5).getCell(5).getStringCellValue());
         }
+    }
+
+    @Test
+    void tutorConAlumnoDeSuClaseYEntrevistasDeOtroTutorVeTodasLasEntrevistas() {
+        AssignmentRepositoryPort asgRepo = mock(AssignmentRepositoryPort.class);
+        JpaTutorRepository tutorRepo = mock(JpaTutorRepository.class);
+        TutorPeriodoRepositoryPort tpRepo = mock(TutorPeriodoRepositoryPort.class);
+        PeriodoAcademicoService periodoService = new PeriodoAcademicoService(); // 2026-II
+
+        when(tutorRepo.findAll()).thenReturn(List.of(
+                TutorEntity.builder().id(5L).email("tutor@tecsup.edu.pe").build()
+        ));
+        when(tpRepo.findByTutorId(5L)).thenReturn(List.of(
+                TutorPeriodo.builder().id(1L).tutorId(5L).periodo("2026-II").habilitado(true).build()
+        ));
+        when(asgRepo.findAll()).thenReturn(List.of(
+                Assignment.builder().id(1L).tutorId(5L).periodo("2026-II")
+                        .especialidad("Diseño y Desarrollo de Software").ciclo("4").grupo("A").build()
+        ));
+        when(studentRepositoryPort.findById(10L)).thenReturn(Optional.of(
+                Alumno.builder().id(10L).codigo("2026001").nombre("Ana").apellido("Vargas")
+                        .carrera("Diseño y Desarrollo de Software").semestre("2026-II").grupo("A").build()
+        ));
+
+        Entrevista deOtroTutor = Entrevista.builder().id(1L).alumnoId("10").tutorId("99").tutorNombre("Otro Tutor").puntajeTotal(20).nivelRiesgo(NivelRiesgo.MEDIO).build();
+        Entrevista propia = Entrevista.builder().id(2L).alumnoId("10").tutorId("5").tutorNombre("Juan Perez").puntajeTotal(10).nivelRiesgo(NivelRiesgo.BAJO).build();
+        when(repositoryPort.findHistorialByAlumnoId(10L)).thenReturn(List.of(deOtroTutor, propia));
+
+        ResultadoService svc = new ResultadoService(
+                repositoryPort, studentRepositoryPort, carreraService, null,
+                periodoService, asgRepo, tutorRepo, tpRepo);
+
+        Usuario tutor = Usuario.builder().id(20L).email("tutor@tecsup.edu.pe").rol(Role.TUTOR).build();
+        List<ResultadoResponseDto> historial = svc.getHistorial(10L, tutor);
+
+        assertEquals(2, historial.size());
+    }
+
+    @Test
+    void tutorConAlumnoDeOtraClaseYSinEntrevistasPropiasRecibe403() {
+        AssignmentRepositoryPort asgRepo = mock(AssignmentRepositoryPort.class);
+        JpaTutorRepository tutorRepo = mock(JpaTutorRepository.class);
+        TutorPeriodoRepositoryPort tpRepo = mock(TutorPeriodoRepositoryPort.class);
+
+        when(tutorRepo.findAll()).thenReturn(List.of(
+                TutorEntity.builder().id(5L).email("tutor@tecsup.edu.pe").build()
+        ));
+        when(tpRepo.findByTutorId(5L)).thenReturn(List.of(
+                TutorPeriodo.builder().id(1L).tutorId(5L).periodo("2026-II").habilitado(true).build()
+        ));
+        when(asgRepo.findAll()).thenReturn(List.of(
+                Assignment.builder().id(1L).tutorId(5L).periodo("2026-II")
+                        .especialidad("Diseño y Desarrollo de Software").ciclo("4").grupo("A").build()
+        ));
+        when(studentRepositoryPort.findById(11L)).thenReturn(Optional.of(
+                Alumno.builder().id(11L).codigo("2024001").nombre("Carlos").apellido("Duplicado Test")
+                        .carrera("Diseño y Desarrollo de Software").semestre("2024-1").grupo("A").build()
+        ));
+
+        Entrevista deOtroTutor = Entrevista.builder().id(3L).alumnoId("11").tutorId("99").tutorNombre("Otro Tutor").puntajeTotal(20).nivelRiesgo(NivelRiesgo.MEDIO).build();
+        when(repositoryPort.findHistorialByAlumnoId(11L)).thenReturn(List.of(deOtroTutor));
+
+        ResultadoService svc = new ResultadoService(
+                repositoryPort, studentRepositoryPort, carreraService, null,
+                new PeriodoAcademicoService(), asgRepo, tutorRepo, tpRepo);
+
+        Usuario tutor = Usuario.builder().id(20L).email("tutor@tecsup.edu.pe").rol(Role.TUTOR).build();
+        AccessDeniedException ex = assertThrows(AccessDeniedException.class, () -> svc.getHistorial(11L, tutor));
+        assertEquals("No tienes acceso al historial de este alumno", ex.getMessage());
+    }
+
+    @Test
+    void tutorConAlumnoEspecialAsignadoVeTodasLasEntrevistas() {
+        AssignmentRepositoryPort asgRepo = mock(AssignmentRepositoryPort.class);
+        JpaTutorRepository tutorRepo = mock(JpaTutorRepository.class);
+        TutorPeriodoRepositoryPort tpRepo = mock(TutorPeriodoRepositoryPort.class);
+
+        when(tutorRepo.findAll()).thenReturn(List.of(
+                TutorEntity.builder().id(5L).email("tutor@tecsup.edu.pe").build()
+        ));
+        when(tpRepo.findByTutorId(5L)).thenReturn(List.of(
+                TutorPeriodo.builder().id(1L).tutorId(5L).periodo("2026-II").habilitado(true).build()
+        ));
+        when(asgRepo.findAll()).thenReturn(List.of());
+        when(studentRepositoryPort.findById(12L)).thenReturn(Optional.of(
+                Alumno.builder().id(12L).codigo("2026099").nombre("Mateo").apellido("Silva")
+                        .carrera("Mecatrónica").semestre("2026-II").grupo("A").tutorId(5L).build()
+        ));
+
+        Entrevista anterior = Entrevista.builder().id(4L).alumnoId("12").tutorId("99").tutorNombre("Otro Tutor").puntajeTotal(30).nivelRiesgo(NivelRiesgo.ALTO).build();
+        when(repositoryPort.findHistorialByAlumnoId(12L)).thenReturn(List.of(anterior));
+
+        ResultadoService svc = new ResultadoService(
+                repositoryPort, studentRepositoryPort, carreraService, null,
+                new PeriodoAcademicoService(), asgRepo, tutorRepo, tpRepo);
+
+        Usuario tutor = Usuario.builder().id(20L).email("tutor@tecsup.edu.pe").rol(Role.TUTOR).build();
+        List<ResultadoResponseDto> historial = svc.getHistorial(12L, tutor);
+
+        assertEquals(1, historial.size());
+    }
+
+    @Test
+    void tutorNoHabilitadoConEntrevistasPropiasVeSoloLasSuyas() {
+        AssignmentRepositoryPort asgRepo = mock(AssignmentRepositoryPort.class);
+        JpaTutorRepository tutorRepo = mock(JpaTutorRepository.class);
+        TutorPeriodoRepositoryPort tpRepo = mock(TutorPeriodoRepositoryPort.class);
+
+        when(tutorRepo.findAll()).thenReturn(List.of(
+                TutorEntity.builder().id(5L).email("tutor@tecsup.edu.pe").build()
+        ));
+        // No habilitado en 2026-II
+        when(tpRepo.findByTutorId(5L)).thenReturn(List.of(
+                TutorPeriodo.builder().id(1L).tutorId(5L).periodo("2026-II").habilitado(false).build()
+        ));
+        when(asgRepo.findAll()).thenReturn(List.of(
+                Assignment.builder().id(1L).tutorId(5L).periodo("2026-II")
+                        .especialidad("Diseño y Desarrollo de Software").ciclo("4").grupo("A").build()
+        ));
+        when(studentRepositoryPort.findById(13L)).thenReturn(Optional.of(
+                Alumno.builder().id(13L).codigo("2026002").nombre("Luis").apellido("Soto")
+                        .carrera("Diseño y Desarrollo de Software").semestre("2026-II").grupo("A").build()
+        ));
+
+        Entrevista deOtro = Entrevista.builder().id(5L).alumnoId("13").tutorId("99").tutorNombre("Otro Tutor").puntajeTotal(20).nivelRiesgo(NivelRiesgo.MEDIO).build();
+        Entrevista propia = Entrevista.builder().id(6L).alumnoId("13").tutorId("5").tutorNombre("Juan Perez").puntajeTotal(10).nivelRiesgo(NivelRiesgo.BAJO).build();
+        when(repositoryPort.findHistorialByAlumnoId(13L)).thenReturn(List.of(deOtro, propia));
+
+        ResultadoService svc = new ResultadoService(
+                repositoryPort, studentRepositoryPort, carreraService, null,
+                new PeriodoAcademicoService(), asgRepo, tutorRepo, tpRepo);
+
+        Usuario tutor = Usuario.builder().id(20L).email("tutor@tecsup.edu.pe").rol(Role.TUTOR).build();
+        List<ResultadoResponseDto> historial = svc.getHistorial(13L, tutor);
+
+        assertEquals(1, historial.size());
+        assertEquals(6L, historial.get(0).getEntrevistaId());
+    }
+
+    @Test
+    void tutorIntentandoExportarHistorialRecibe403YAdminTutorVeHistorial() {
+        when(studentRepositoryPort.findById(10L)).thenReturn(Optional.of(
+                Alumno.builder().id(10L).codigo("2024001").nombre("Juana").apellido("Perez").carrera("Software").build()
+        ));
+        when(repositoryPort.findHistorialByAlumnoId(10L)).thenReturn(List.of(entrevistaDeEjemplo()));
+
+        Usuario tutor = Usuario.builder().id(99L).rol(Role.TUTOR).build();
+        assertThrows(AccessDeniedException.class, () -> service.exportarHistorialAlumno(10L, tutor));
+
+        Usuario adminTutor = Usuario.builder().id(2L).rol(Role.ADMIN_TUTOR).build();
+        assertEquals(1, service.getHistorial(10L, adminTutor).size());
     }
 }

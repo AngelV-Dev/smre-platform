@@ -47,7 +47,13 @@ export default function HistorialEntrevistas() {
           setHistorial(data.entrevistas ?? []);
         }
       })
-      .catch(() => setError("No se pudo cargar el historial."))
+      .catch((err) => {
+        if (err.response?.status === 403) {
+          setError(err.response?.data?.message || "No tienes acceso al historial de este alumno");
+        } else {
+          setError("No se pudo cargar el historial.");
+        }
+      })
       .finally(() => setCargando(false));
   }, [alumnoId]);
 
